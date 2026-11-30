@@ -93,6 +93,89 @@ says "and blocks on its failure" "$OUT" "not the fleet pin"
 push_file .github/actions/rust-setup/action.yml
 check "a composite-action-only push runs the shared tier" 1 "$RC"
 
+# scripts/ci/pre-push-gated-paths: Markdown a repo's own validation reads is not inert.
+# The repo is on the marker gate with no marker, so a push the hook gates is BLOCKED
+# and one it calls inert goes through.
+echo "pre-push: gated paths"
+git reset -q --hard origin/main
+mkdir -p scripts/ci && printf '#!/bin/bash\nexit 0\n' > scripts/ci/pre-push-validate.sh
+git add scripts && git -c core.hooksPath="$TMP/none" commit -qm "ci: marker gate"
+git -c core.hooksPath="$TMP/none" push -q origin main 2>/dev/null
+GATED=scripts/ci/pre-push-gated-paths
+
+push_md() { # <path> [gated-paths content] — the gated file stays untracked, so only <path> is pushed
+    git reset -q --hard origin/main
+    rm -rf "$GATED"
+    [ $# -lt 2 ] || printf '%b' "$2" > "$GATED"
+    n=$((n + 1))
+    mkdir -p "$(dirname "$1")" && printf 'change %s\n' "$n" >> "$1"
+    git add "$1" && git -c core.hooksPath="$TMP/none" commit -qm "docs: change $n"
+    OUT=$(git -c core.hooksPath="$HOOKS" push origin main 2>&1); RC=$?
+}
+gated() { # <desc> — the last push must have met the marker gate
+    check "$1" 1 "$RC"; says "  …and at the marker gate" "$OUT" "No validation marker found"
+}
+
+push_md prompts/a.md
+check "with no file, a Markdown push is inert" 0 "$RC"
+push_md prompts/a.md '^prompts/\n'
+gated "a gated Markdown path meets the marker gate"
+push_md README.md '^prompts/\n'
+check "Markdown outside the gated paths stays inert" 0 "$RC"
+push_md evidence/a.md '# corpus\n\n^prompts/\n^evidence/'
+gated "comments, blank lines and an unterminated last line are handled"
+push_md README.md '  # x|README\n\n# x\n'
+check "a commented pattern gates nothing" 0 "$RC"
+push_md README.md '\n^prompts/\n\n^evidence/\n'
+check "an interior blank line gates nothing" 0 "$RC"
+push_md README.md ''
+check "an empty file gates nothing" 0 "$RC"
+push_md prompts/a.md '\357\273\277^prompts/\n'
+gated "a byte order mark does not disarm the first pattern"
+push_md prompts/a.md '# c\r^prompts/\r'
+gated "a lone CR ends a line"
+push_md prompts/a.md '^(evidence|prompts)/[a-z]+\\.md$\n'
+gated "a pattern is an extended regex and keeps its backslash"
+push_md 'notes a/x.md' '^notes a/\n'
+gated "a blank inside a pattern is kept"
+push_md notes/x.md '^no tes/\n'
+check "and is not dropped to widen it" 0 "$RC"
+push_md README.md '-y\n'
+check "a leading dash is part of the pattern, not a grep option" 0 "$RC"
+push_md README.md '^readme\n'
+check "patterns are case-sensitive" 0 "$RC"
+push_md prompts/a.md '  ^prompts/ \r\n'
+gated "surrounding blanks and CRLF do not disarm a pattern"
+push_md README.md '[\n'
+gated "an invalid pattern gates every push"
+says "and the file is named" "$OUT" "pre-push-gated-paths holds a pattern grep rejects"
+push_md README.md '[\n^prompts/\n'
+gated "a valid pattern after an invalid one does not reopen the exit"
+
+# Two files in one push, and a file leaving the gated directory.
+push_two() { # <desc> <git command…> — commits what the command stages and pushes it
+    git reset -q --hard origin/main && printf '^prompts/\n' > "$GATED"
+    local desc=$1; shift
+    "$@" && git -c core.hooksPath="$TMP/none" commit -qm "docs: $desc"
+    OUT=$(git -c core.hooksPath="$HOOKS" push origin main 2>&1); RC=$?
+    gated "$desc"
+}
+edit_both() { printf 'x\n' >> README.md; printf 'x\n' >> prompts/a.md; git add README.md prompts/a.md; }
+push_two "a gated file beside an ungated one gates the push" edit_both
+push_two "a gated file renamed out of its path gates the push" git mv prompts/a.md a.md
+push_two "a gated file deleted gates the push" git rm -q prompts/a.md
+
+git reset -q --hard origin/main
+rm -rf "$GATED" && mkdir "$GATED"
+printf 'change\n' >> README.md && git add README.md && git -c core.hooksPath="$TMP/none" commit -qm "docs: unreadable"
+OUT=$(git -c core.hooksPath="$HOOKS" push origin main 2>&1); RC=$?
+gated "an unreadable gated-paths file gates every push"
+says "and says so" "$OUT" "cannot read"
+rm -rf "$GATED" && ln -s missing "$GATED"
+[ -n "$(git log origin/main..HEAD --format=%h)" ] || bad "setup: the dangling-link push has a commit to push"
+OUT=$(git -c core.hooksPath="$HOOKS" push origin main 2>&1); RC=$?
+gated "a dangling gated-paths link gates every push"
+
 echo
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

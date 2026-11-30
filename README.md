@@ -153,6 +153,13 @@ fi
 SATELLITE_FEATURES="--features all-channels" exec bash "$GATE" "$@"
 ```
 
+A push that changes only prose and agent config (`.md`, `.claude/`, `.build`, `.gitignore`,
+`LICENSE*`) skips that gate. A repo whose validation reads some of those paths, such as prompts
+kept as Markdown, lists them in `scripts/ci/pre-push-gated-paths`: one extended regex per line,
+`#` starting a comment line. The file can only narrow the skip, and an unreadable file or an
+invalid pattern gates every push. A repo on the inline gate has no use for it: that gate reads no
+Markdown.
+
 The `.build` gitlink pins a commit, so a satellite gets the gate, and any later change to it,
 only when its `.build` pointer moves to a commit that has it.
 

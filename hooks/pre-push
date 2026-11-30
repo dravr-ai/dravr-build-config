@@ -145,9 +145,34 @@ CHANGED_FILES=$(git diff --name-only "$BASE_REF" HEAD 2>/dev/null || echo "")
 # rules a future push is measured against, never the code in this one.
 INERT_RE='\.md$|^\.claude/|^\.build$|^\.gitignore$|^LICENSE'
 
+# A repo whose pre-push-validate.sh does read some of those paths (prompts kept as
+# Markdown and checksummed in a manifest) names them in this file: one extended
+# regex per line, a leading # making a comment. It can only narrow the exit. An
+# unreadable file, or one holding a pattern grep rejects, gates the push. Renames
+# are listed as a delete and an add, so a file moved out of a gated path counts.
+GATED_PATHS_FILE="$PROJECT_ROOT/scripts/ci/pre-push-gated-paths"
+TOUCHES_GATED_PATH=false
+if [ -e "$GATED_PATHS_FILE" ] || [ -L "$GATED_PATHS_FILE" ]; then
+    if ! GATED_RE=$(set -o pipefail
+        tr '\r' '\n' < "$GATED_PATHS_FILE" |
+            LC_ALL=C sed -e $'1s/^\xef\xbb\xbf//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e '/^#/d' -e '/^$/d' |
+            paste -sd'|' -); then
+        echo "Pre-push: cannot read $GATED_PATHS_FILE, so no path in this push counts as inert"
+        TOUCHES_GATED_PATH=true
+    elif [ -n "$GATED_RE" ]; then
+        GATED_STATUS=0
+        git diff --no-renames --name-only "$BASE_REF" HEAD 2>/dev/null |
+            grep -E -e "$GATED_RE" >/dev/null || GATED_STATUS=$?
+        if [ "$GATED_STATUS" -gt 1 ]; then
+            echo "Pre-push: $GATED_PATHS_FILE holds a pattern grep rejects, so no path in this push counts as inert"
+        fi
+        if [ "$GATED_STATUS" -ne 1 ]; then TOUCHES_GATED_PATH=true; fi
+    fi
+fi
+
 # An empty list means the diff could not be computed, not that nothing changed —
 # fall through to the full gate rather than skipping it on a failure to look.
-if [ -n "$CHANGED_FILES" ] &&
+if [ "$TOUCHES_GATED_PATH" = false ] && [ -n "$CHANGED_FILES" ] &&
    [ -z "$(printf '%s\n' "$CHANGED_FILES" | grep -vE "$INERT_RE" || true)" ]; then
     echo "Pre-push: docs and agent config only — skipping local validation (CI still runs in full)"
     echo ""
