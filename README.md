@@ -29,8 +29,8 @@ cp .build/cargo/rust-toolchain.toml rust-toolchain.toml   # a copy, never a syml
   `satellite-pre-push-validate.sh`, the pre-push gate every satellite runs (see below)
 - `hooks/` — Git hooks (pre-commit, commit-msg, pre-push); `ai-attribution.sh` holds the rules the last two share
 - `ci/` — Reusable CI helpers, plus `bootstrap-repo.sh` and `savoir.sh` (see below)
-- `.github/workflows/` — reusable workflows every satellite calls: `release-crate.yml` and
-  `notify-release.yml` (see below)
+- `.github/workflows/` — reusable workflows every satellite calls: `release-crate.yml`,
+  `notify-release.yml` and `deny.yml` (see below)
 - `docs/AGENTS_DISCIPLINE.md` — Shared architectural discipline rules for AI agents, imported
   (`@.build/docs/AGENTS_DISCIPLINE.md`) by each repo's `CLAUDE.md`, never copied
 - `skills/` — Claude Code skills shared across repos, linked into your `.claude/skills/` by
@@ -385,3 +385,17 @@ enforce_layout = true
 
 A repo's own scans can reuse the filter: pipe `rg -n --with-filename PATTERN crates/*/src`
 through `.build/validation/test-module-lines.sh`. `validation/test-test-module-lines.sh` pins it.
+
+## cargo deny
+
+Every dravr Rust repo calls `.github/workflows/deny.yml` from its CI, on push and on a weekly
+schedule, since an advisory published against an unchanged lockfile reaches no push. The job
+runs the repo's pinned `.build/ci/deny.sh`: advisories, bans, licenses and sources against the
+repo's own `deny.toml` when it has one, otherwise `cargo/deny.toml`. Run the same script locally
+before pushing a dependency change.
+
+An advisory ignore is a reviewed exception, not a silence. It needs a `deny.toml` of the repo's
+own (a copy of `cargo/deny.toml` plus the exception), and a comment block above the entry that
+says why it is safe and ends with `# Next Review: YYYY-MM-DD`. `ci/deny-review-dates.sh` fails
+the job once that date has passed, so the exception is read again instead of outliving its
+reason.

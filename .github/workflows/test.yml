@@ -40,6 +40,10 @@ jobs:
         run: bash skills/test-worktree-skills.sh
       - name: private agent knowledge sync (savoir.sh, bootstrap, create-worktree)
         run: bash ci/savoir.test.sh
+      - name: cargo deny review-date gate
+        run: |
+          shellcheck -x -S warning ci/deny.sh ci/deny-review-dates.sh ci/test-deny-review-dates.sh
+          bash ci/test-deny-review-dates.sh
 
   # Every satellite's pre-push gate is validation/satellite-pre-push-validate.sh, so a
   # tier that stops firing here stops firing in all of them. The test builds a

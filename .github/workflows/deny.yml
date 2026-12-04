@@ -1,0 +1,65 @@
+# ABOUTME: Reusable cargo deny job for a dravr Rust repo: advisories, bans, licenses, sources, and ignore review dates
+# ABOUTME: Runs the caller's pinned .build/ci/deny.sh, so the shared config moves with the submodule like every other shared file
+#
+# Caller (in the repo's CI workflow, which should also run on a weekly
+# schedule: an advisory published against an unchanged lockfile reaches no
+# push):
+#
+#   deny:
+#     uses: dravr-ai/dravr-build-config/.github/workflows/deny.yml@main
+#     # with: { private_git_deps: true }      # private dravr-ai git dependencies
+#     # secrets: { RELEASE_PAT: ${{ secrets.RELEASE_PAT }} }
+name: deny
+
+on:
+  workflow_call:
+    inputs:
+      private_git_deps:
+        description: "Resolve private dravr-ai git dependencies with RELEASE_PAT"
+        type: boolean
+        default: false
+    secrets:
+      RELEASE_PAT:
+        description: "Read token for private dravr-ai git dependencies; required when private_git_deps is true"
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  deny:
+    name: cargo deny
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Read private dravr-ai git dependencies
+        if: inputs.private_git_deps
+        env:
+          RELEASE_PAT: ${{ secrets.RELEASE_PAT }}
+        run: |
+          set -euo pipefail
+          if [ -z "${RELEASE_PAT}" ]; then
+            echo "::error::private_git_deps is set but the caller passed no RELEASE_PAT"
+            exit 1
+          fi
+          git config --global url."https://x-access-token:${RELEASE_PAT}@github.com/dravr-ai/".insteadOf "https://github.com/dravr-ai/"
+
+      - uses: taiki-e/install-action@v2
+        with:
+          # Pinned: the config format is read by this version; a bump is a
+          # change to review, not a surprise on the next run.
+          tool: cargo-deny@0.19.0
+
+      - name: The repo's checkout carries the shared script
+        run: |
+          set -euo pipefail
+          if [ ! -x .build/ci/deny.sh ]; then
+            echo "::error::.build/ci/deny.sh is missing: bump the .build submodule to a dravr-build-config with ci/deny.sh"
+            exit 1
+          fi
+
+      - run: .build/ci/deny.sh
