@@ -1,5 +1,5 @@
 # ABOUTME: Reusable cargo deny job for a dravr Rust repo: advisories, bans, licenses, sources, and ignore review dates
-# ABOUTME: Runs the caller's pinned .build/ci/deny.sh, so the shared config moves with the submodule like every other shared file
+# ABOUTME: Runs ci/deny.sh and cargo/deny.toml from dravr-build-config main, so a repo needs no submodule bump to adopt it
 #
 # Caller (in the repo's CI workflow, which should also run on a weekly
 # schedule: an advisory published against an unchanged lockfile reaches no
@@ -54,12 +54,14 @@ jobs:
           # change to review, not a surprise on the next run.
           tool: cargo-deny@0.19.0
 
-      - name: The repo's checkout carries the shared script
-        run: |
-          set -euo pipefail
-          if [ ! -x .build/ci/deny.sh ]; then
-            echo "::error::.build/ci/deny.sh is missing: bump the .build submodule to a dravr-build-config with ci/deny.sh"
-            exit 1
-          fi
+      # This repository is public, so the caller's token reads it. The script
+      # and the shared config come from main, the same ref the caller's
+      # `uses:` names: one config for the fleet, no submodule bump to adopt it.
+      - uses: actions/checkout@v4
+        with:
+          repository: dravr-ai/dravr-build-config
+          ref: main
+          path: .deny-shared
+          submodules: false
 
-      - run: .build/ci/deny.sh
+      - run: .deny-shared/ci/deny.sh

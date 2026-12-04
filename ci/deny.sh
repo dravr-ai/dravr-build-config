@@ -4,10 +4,11 @@
 # ABOUTME: Runs cargo deny for a dravr Rust repo: the repo's deny.toml or the shared one, review dates first
 # ABOUTME: The one entry point for CI's deny job and for a local run before pushing a dependency change
 #
-# Usage: .build/ci/deny.sh [check ...]     (default: advisories bans licenses sources)
+# Usage: <dravr-build-config>/ci/deny.sh [check ...]   (default: advisories bans licenses sources)
+# Run from the repo root; CI runs it from a checkout of dravr-build-config main.
 #
 # A repo with its own deny.toml at the root is checked against it, so its
-# reviewed exceptions apply; any other repo against .build/cargo/deny.toml.
+# reviewed exceptions apply; any other repo against this checkout's cargo/deny.toml.
 
 set -euo pipefail
 

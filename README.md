@@ -390,7 +390,7 @@ through `.build/validation/test-module-lines.sh`. `validation/test-test-module-l
 
 Every dravr Rust repo calls `.github/workflows/deny.yml` from its CI, on push and on a weekly
 schedule, since an advisory published against an unchanged lockfile reaches no push. The job
-runs the repo's pinned `.build/ci/deny.sh`: advisories, bans, licenses and sources against the
+runs `ci/deny.sh` from dravr-build-config main: advisories, bans, licenses and sources against the
 repo's own `deny.toml` when it has one, otherwise `cargo/deny.toml`. Run the same script locally
 before pushing a dependency change.
 
