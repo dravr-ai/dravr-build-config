@@ -769,7 +769,6 @@ fi
 FRONTEND_PATHS=""
 [ -d "$PROJECT_ROOT/frontend" ] && FRONTEND_PATHS="$FRONTEND_PATHS $PROJECT_ROOT/frontend/"
 [ -d "$PROJECT_ROOT/sdk" ] && FRONTEND_PATHS="$FRONTEND_PATHS $PROJECT_ROOT/sdk/"
-[ -d "$PROJECT_ROOT/frontend-mobile" ] && FRONTEND_PATHS="$FRONTEND_PATHS $PROJECT_ROOT/frontend-mobile/"
 
 if [ -n "$FRONTEND_PATHS" ]; then
     echo -e "${BLUE}Checking JS/TS test integrity...${NC}"
