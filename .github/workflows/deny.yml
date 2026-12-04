@@ -7,8 +7,12 @@
 #
 #   deny:
 #     uses: dravr-ai/dravr-build-config/.github/workflows/deny.yml@main
-#     # with: { private_git_deps: true }      # private dravr-ai git dependencies
-#     # secrets: { RELEASE_PAT: ${{ secrets.RELEASE_PAT }} }
+#     # For private dravr-ai git dependencies, block form (an inline
+#     # `{ RELEASE_PAT: ${{ … }} }` is not valid YAML):
+#     # with:
+#     #   private_git_deps: true
+#     # secrets:
+#     #   RELEASE_PAT: ${{ secrets.DRAVR_PRIVATE_DEPS_TOKEN }}
 name: deny
 
 on:
