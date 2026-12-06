@@ -303,8 +303,12 @@ scripts live here once instead of drifting per repo. Nothing in them names a rep
   prefix = pierre_mcp_server
   ```
 
-  dravr-platform needs exactly that file: its worktrees predate the rename. A prefix must be
-  one plain directory name, or the scripts refuse it.
+  A repo that keeps its worktrees inside the checkout sets `dir`, relative to the main
+  worktree, and the path becomes `<main worktree>/<dir>/<branch, / as ->` with no prefix.
+  dravr-platform sets `dir = .claude/worktrees`, the folder Claude Code puts its own
+  worktrees in, so every tree of the repo is in one place whichever account or session made
+  it. The main worktree must git-ignore `dir`. A prefix must be one plain directory name and
+  `dir` a relative path of such names with no `.` or `..`, or the scripts refuse them.
 - **Hand-off** — `finish-worktree.sh` writes `<branch>|<worktree>` to
   `.claude/skills/.last-feature-branch` in the main worktree, where `merge-and-cleanup.sh`
   runs and reads it.
@@ -341,7 +345,8 @@ Adopting them in a repo that carries its own copies:
    `skills/test-worktree-skills.sh` covers it here.
 3. `bash .build/ci/bootstrap-repo.sh`, then `git add .claude/skills/finish-worktree
    .claude/skills/create-worktree` to commit the two links.
-4. When existing worktrees use another prefix, commit `.claude/worktree.conf` as above.
+4. When existing worktrees use another prefix, or the repo wants them inside the checkout,
+   commit `.claude/worktree.conf` as above.
 
 ## Limitation register
 

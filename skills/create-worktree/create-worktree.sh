@@ -30,7 +30,8 @@ the main worktree when it has them, and stamps the worktree as this session's.
 
   worktree-path  default: <parent of the main worktree>/<prefix>-<branch, / as ->
                  where <prefix> is the main worktree's directory name, or the
-                 `prefix` key of a committed .claude/worktree.conf.
+                 `prefix` key of a committed .claude/worktree.conf. When that
+                 file sets `dir`: <main worktree>/<dir>/<branch, / as ->.
 
 Examples:
   create-worktree.sh feature/new-api

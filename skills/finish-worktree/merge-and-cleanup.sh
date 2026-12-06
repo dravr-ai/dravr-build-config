@@ -43,7 +43,8 @@ commit subjects prefilled; a non-interactive run fails instead of guessing.
 
 Without arguments the branch and worktree come from the file written by
 finish-worktree.sh. The worktree path defaults to the create-worktree layout
-(.claude/worktree.conf's prefix, else the main worktree's directory name).
+(inside .claude/worktree.conf's dir when it sets one; else beside the main
+worktree, named by its prefix or the main worktree's directory name).
 
 The gate is scripts/ci/pre-push-validate.sh when the repo has one; otherwise
 the push itself runs .build/hooks/pre-push's inline gate.

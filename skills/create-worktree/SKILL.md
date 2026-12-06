@@ -27,7 +27,8 @@ every dravr repo.
 
 ## What It Does
 1. Creates branch `<branch-name>` from the current HEAD in a new worktree at
-   `<parent of the main worktree>/<prefix>-<branch, / as ->` (layout below)
+   `<parent of the main worktree>/<prefix>-<branch, / as ->`, or inside the repo at
+   `<dir>/<branch, / as ->` when it sets `dir` (layout below)
 2. Runs `git submodule update --init --recursive` there, and refuses to finish when
    `.build/hooks/commit-msg` is missing
 3. Stamps the worktree's git-dir with this session's id (`claude-session`), for the status line
@@ -45,10 +46,21 @@ another name commits `.claude/worktree.conf` with a `prefix` key:
 prefix = pierre_mcp_server
 ```
 
-dravr-platform carries exactly that: its worktrees predate the rename and carry the old name
-on every machine. `merge-and-cleanup.sh` reads the same file, so a branch named on its command
-line resolves to the same directory. A prefix must be one plain directory name
-(`A-Z a-z 0-9 . _ -`); anything else is refused.
+A repo that wants its worktrees inside the checkout sets `dir` instead, a path relative to the
+main worktree. dravr-platform does, so the trees this script makes sit beside the ones Claude
+Code makes itself, whichever account or session made them:
+
+```
+# Feature worktrees are <main worktree>/<dir>/<branch>, beside Claude Code's own.
+dir = .claude/worktrees
+```
+
+`feature/my-feature` then gets `.claude/worktrees/feature-my-feature`, and the prefix is not
+used. The main worktree must git-ignore `dir`, or every tree in it would show as untracked
+there: the script refuses one that is not ignored. `merge-and-cleanup.sh` reads the same file,
+so a branch named on its command line resolves to the same directory. A prefix must be one
+plain directory name (`A-Z a-z 0-9 . _ -`), and `dir` a relative path of such names with no
+`.` or `..`; anything else is refused.
 
 ## Commands
 
@@ -65,6 +77,7 @@ line resolves to the same directory. A prefix must be one plain directory name
 ```bash
 BRANCH="feature/my-feature"
 WORKTREE="../$(basename "$PWD")-${BRANCH//\//-}"   # or the prefix from .claude/worktree.conf
+# with `dir` set in .claude/worktree.conf: WORKTREE="<dir>/${BRANCH//\//-}"
 
 git worktree add -b "$BRANCH" "$WORKTREE"
 git -C "$WORKTREE" submodule update --init --recursive
@@ -75,8 +88,8 @@ git -C "$WORKTREE" submodule update --init --recursive
 ## Cleanup
 Landing through `finish-worktree` removes the worktree and deletes the branch. By hand:
 ```bash
-git -C ../<prefix>-feature-my-feature submodule deinit -f --all
-git worktree remove --force ../<prefix>-feature-my-feature
+git -C <worktree> submodule deinit -f --all     # ../<prefix>-feature-my-feature, or <dir>/feature-my-feature
+git worktree remove --force <worktree>
 git branch -D feature/my-feature  # a squash merge is not seen as a merge
 ```
 

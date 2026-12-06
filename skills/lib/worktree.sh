@@ -35,9 +35,14 @@ main_worktree_root() {
 # and it is never sourced: a value is data, not code. A missing file or key means
 # the default.
 #
-#   prefix   first half of a feature worktree's directory name (default: the main
-#            worktree's directory name). dravr-platform sets pierre_mcp_server:
-#            its worktrees predate the rename and carry that name on every machine.
+#   dir      the folder feature worktrees go in, relative to the main worktree.
+#            Unset, they sit beside the main worktree as <parent>/<prefix>-<branch>.
+#            dravr-platform sets .claude/worktrees, the folder Claude Code puts its
+#            own worktrees in, so every tree of the repo is in one place whichever
+#            account or tool made it. The main worktree must git-ignore the folder.
+#   prefix   first half of a feature worktree's directory name when `dir` is unset
+#            (default: the main worktree's directory name). A tree inside `dir`
+#            needs none: the folder already says which repository it belongs to.
 worktree_conf() { # $1 = key
     local file
     file="$(main_worktree_root)/.claude/worktree.conf"
@@ -62,13 +67,52 @@ worktree_prefix() {
     printf '%s\n' "$prefix"
 }
 
+# The `dir` key with any trailing slash dropped, or nothing when it is unset. An
+# absolute path (`/` alone included) or a `..` component could put worktrees
+# outside the repository, and a `.` or empty component spells one folder two
+# ways, so each is refused rather than followed. So is a folder the main
+# worktree does not ignore: every tree in it would show as untracked there, one
+# `git add -A` away from being committed as an embedded repository.
+worktree_dir() {
+    local value dir
+    value="$(worktree_conf dir)"
+    [ -n "$value" ] || return 0
+    dir="$value"
+    while [ "${dir%/}" != "$dir" ]; do dir="${dir%/}"; done
+    case "/$dir/" in
+        *//* | */./* | */../* | *[!A-Za-z0-9._/-]*)
+            echo "Error: worktree dir '$value' (from .claude/worktree.conf) is not a plain path inside the repository." >&2
+            return 1
+            ;;
+    esac
+    if ! git -C "$(main_worktree_root)" check-ignore -q -- "$dir/worktree"; then
+        echo "Error: worktree dir '$dir' (from .claude/worktree.conf) is not git-ignored; add '$dir/' to .gitignore." >&2
+        return 1
+    fi
+    printf '%s\n' "$dir"
+}
+
 # Where create-worktree.sh puts a feature worktree, and therefore where
 # merge-and-cleanup.sh looks for it when the caller names only a branch:
-# <parent of the main worktree>/<prefix>-<branch with / as ->.
+# <main worktree>/<dir>/<branch with / as -> when .claude/worktree.conf sets
+# `dir`, else <parent of the main worktree>/<prefix>-<branch with / as ->.
+#
+# Claude Code's own stale-worktree cleanup also walks .claude/worktrees, but only
+# removes names shaped like its own (agent-a<hex>, wf_<hex>-<hex>-<n>, wf-<n>,
+# bridge-…, job-…-<hex>, bg-…-<hex>) and only when the tree is clean and its
+# commits are pushed. A dravr branch (feature/x, claude/x, fix/x, land/x) never
+# takes one of those shapes. A branch that did (bridge/x) could still lose what
+# git ignores in its tree, such as unpushed commits in a .savoir clone.
 feature_worktree_path() {
-    local branch="$1" prefix
+    local branch="$1" main dir prefix
+    main="$(main_worktree_root)"
+    dir="$(worktree_dir)" || return 1
+    if [ -n "$dir" ]; then
+        printf '%s\n' "$main/$dir/${branch//\//-}"
+        return 0
+    fi
     prefix="$(worktree_prefix)" || return 1
-    printf '%s\n' "$(dirname "$(main_worktree_root)")/${prefix}-${branch//\//-}"
+    printf '%s\n' "$(dirname "$main")/${prefix}-${branch//\//-}"
 }
 
 # The hand-off file finish-worktree.sh writes and merge-and-cleanup.sh reads.

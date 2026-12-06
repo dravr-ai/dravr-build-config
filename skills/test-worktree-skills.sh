@@ -202,6 +202,59 @@ says "and names it" "worktree prefix '../escape'"
 fails "no branch was created" local_has fix/escape
 must git -C "$APP" checkout -q -- .claude/worktree.conf
 
+# `dir` puts the worktree inside the main worktree, beside Claude Code's own, and
+# only into a folder the main worktree ignores: anything else would show every
+# tree in it as untracked there.
+printf '# Feature worktrees are <main>/<dir>/<branch>.\ndir = .claude/worktrees/\n' > "$APP/.claude/worktree.conf"
+run "$APP" ./.claude/skills/create-worktree/create-worktree.sh fix/inside
+check "refuses a dir the main worktree does not ignore" 1
+says "and says how to ignore it" "add '.claude/worktrees/' to .gitignore"
+fails "no branch was created" local_has fix/inside
+
+echo '.claude/worktrees/' >> "$(git -C "$APP" rev-parse --absolute-git-dir)/info/exclude"
+run "$APP" ./.claude/skills/create-worktree/create-worktree.sh fix/inside
+check "creates a worktree inside the dir .claude/worktree.conf names" 0
+INSIDE="$APP/.claude/worktrees/fix-inside"
+says "at <main>/<dir>/<branch, / as ->, with no prefix" "Worktree path: $INSIDE"
+holds ".build is checked out there, so the hooks run" test -x "$INSIDE/.build/hooks/commit-msg"
+is "the main worktree's status does not list it" "" \
+    "$(git -C "$APP" status --porcelain --untracked-files=all -- .claude/worktrees)"
+
+# merge-and-cleanup, given only the branch, finds the same tree and removes it from
+# inside the main worktree. The branch carries nothing to land, so no gate runs on
+# a squash; the deletion push it ends with needs a marker for main's HEAD.
+must git -C "$ORIGIN_BARE" branch fix/inside main
+must bash -c 'cd "$1" && ./scripts/ci/pre-push-validate.sh' _ "$APP"
+run "$APP" "$MERGE" -m "chore: nothing to land" fix/inside
+check "merge-and-cleanup finds the tree inside the dir by its branch name" 0
+says "and removes it from there" "Removing worktree at $INSIDE..."
+fails "the tree is gone" exists "$INSIDE"
+fails "the local branch is deleted" local_has fix/inside
+fails "the remote branch is deleted" remote_has fix/inside
+
+printf 'dir = ../outside\n' > "$APP/.claude/worktree.conf"
+run "$APP" ./.claude/skills/create-worktree/create-worktree.sh fix/outside
+check "refuses a dir that climbs out of the repository" 1
+says "and names it" "worktree dir '../outside'"
+fails "no branch was created" local_has fix/outside
+printf 'dir = %s\n' "$TMP/absolute" > "$APP/.claude/worktree.conf"
+run "$APP" ./.claude/skills/create-worktree/create-worktree.sh fix/absolute
+check "refuses an absolute dir" 1
+fails "no worktree was made there" exists "$TMP/absolute"
+printf 'dir = /\n' > "$APP/.claude/worktree.conf"
+run "$APP" ./.claude/skills/create-worktree/create-worktree.sh fix/root
+check "refuses a dir of slashes alone: absolute, not unset" 1
+says "and names it as written" "worktree dir '/'"
+fails "no branch was created" local_has fix/root
+
+# A dir git would read as an option must still reach it as a path.
+printf '%s\n' '-wt/' >> "$(git -C "$APP" rev-parse --absolute-git-dir)/info/exclude"
+printf 'dir = -wt\n' > "$APP/.claude/worktree.conf"
+# shellcheck source=skills/lib/worktree.sh
+is "an ignored dir starting with a dash is accepted" "-wt" \
+    "$(cd "$APP" && . ./.build/skills/lib/worktree.sh && worktree_dir 2>&1)"
+must git -C "$APP" checkout -q -- .claude/worktree.conf
+
 ln -s "$APP/.claude/skills/create-worktree/create-worktree.sh" "$TMP/bin/new-worktree"
 run "$APP" new-worktree --help
 says "a symlink to the script itself still finds the lib" "Usage: create-worktree.sh"
