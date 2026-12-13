@@ -173,6 +173,20 @@ only when its `.build` pointer moves to a commit that has it.
 
 `SATELLITE_FEATURES` defaults to `--all-features`; set it to what the repo's CI passes. Any earlier
 marker is deleted first, so only a run that passed every tier leaves one.
+
+Rust compiles run in a Claude Code on the web session, never on the Mac (2026-12-11). A cloud run
+of this whole gate on a satellite's change stands in for Tiers 2 and 3 once its CLEAN is recorded
+with `validation/satellite-remote-verdict.sh`:
+
+1. `satellite-remote-verdict.sh patch <merge-base>` is the diff to send, and `sent <sha>` notes
+   that the full gate is being sent with it.
+2. The cloud applies the patch and runs `scripts/ci/pre-push-validate.sh` (with a Postgres server
+   where the repo's suite needs one).
+3. On `VERDICT: CLEAN`, `record <sha>` pins the verdict to the git tree that was built. It refuses
+   a sha that is not this checkout's current patch, or one the full gate was never sent with.
+
+The gate then skips Tiers 2 and 3 only while HEAD's tree, and the working tree, are that tree. Any
+further edit, another branch or another scope compiles as before.
 `validation/test-satellite-pre-push-validate.sh` makes every tier fire on a throwaway crate and
 proves the hook admits the marker.
 

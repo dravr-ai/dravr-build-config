@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Copyright (c) 2026 dravr.ai
 # ABOUTME: The pre-push gate every dravr-* satellite runs through its scripts/ci/pre-push-validate.sh
-# ABOUTME: Architectural validation, fmt, clippy and the workspace tests, then the marker hooks/pre-push reads
+# ABOUTME: Architectural validation, fmt, clippy and the workspace tests (or a cloud CLEAN for HEAD's tree), then the marker
 #
 # A satellite's scripts/ci/pre-push-validate.sh is a thin wrapper: it cds to its
 # repo root, sets SATELLITE_FEATURES and execs this script. hooks/pre-push sees that
@@ -70,29 +70,38 @@ fi
 echo "Format OK"
 echo ""
 
-echo "--- Tier 2: cargo clippy --workspace --all-targets ${FEATURE_ARGS[*]} ---"
-if ! cargo clippy --workspace --all-targets "${FEATURE_ARGS[@]}" --quiet; then
-    fail "clippy failed."
-fi
-echo "Clippy OK"
-echo ""
+# Tiers 2 and 3 compile. Rust compiles run in the cloud (ChefFamille, 2026-12-11): a cloud run
+# of this whole gate on exactly HEAD's tree, recorded by satellite-remote-verdict.sh, stands in
+# for them. No record, or a record for any other tree, compiles here as before.
+if COVERED=$(bash "$SCRIPT_DIR/satellite-remote-verdict.sh" check 2>&1); then
+    echo "--- Tiers 2-3: covered by the cloud ---"
+    echo "$COVERED"
+    echo ""
+else
+    echo "--- Tier 2: cargo clippy --workspace --all-targets ${FEATURE_ARGS[*]} ---"
+    if ! cargo clippy --workspace --all-targets "${FEATURE_ARGS[@]}" --quiet; then
+        fail "clippy failed."
+    fi
+    echo "Clippy OK"
+    echo ""
 
-echo "--- Tier 3: cargo test --workspace ${FEATURE_ARGS[*]} ---"
-TEST_LOG=$(mktemp)
-trap 'rm -f "$TEST_LOG"' EXIT
-# pipefail makes the pipeline's status cargo's own, so a crashed or failed run
-# is judged by its exit status and never by what the log happens to contain.
-if ! cargo test --workspace "${FEATURE_ARGS[@]}" 2>&1 | tee "$TEST_LOG"; then
-    fail "tests failed."
+    echo "--- Tier 3: cargo test --workspace ${FEATURE_ARGS[*]} ---"
+    TEST_LOG=$(mktemp)
+    trap 'rm -f "$TEST_LOG"' EXIT
+    # pipefail makes the pipeline's status cargo's own, so a crashed or failed run
+    # is judged by its exit status and never by what the log happens to contain.
+    if ! cargo test --workspace "${FEATURE_ARGS[@]}" 2>&1 | tee "$TEST_LOG"; then
+        fail "tests failed."
+    fi
+    # cargo exits 0 when no test ran at all, so a gate reading only the status passes
+    # a workspace whose tests were never built. Count them from the summary lines.
+    PASSED=$(awk '/^test result: /{ for (i = 1; i <= NF; i++) if ($i ~ /^passed;?$/) sum += $(i - 1) } END { print sum + 0 }' "$TEST_LOG")
+    if [ "$PASSED" -eq 0 ]; then
+        fail "cargo test passed with no test run, so nothing was verified."
+    fi
+    echo "Tests OK: $PASSED passed"
+    echo ""
 fi
-# cargo exits 0 when no test ran at all, so a gate reading only the status passes
-# a workspace whose tests were never built. Count them from the summary lines.
-PASSED=$(awk '/^test result: /{ for (i = 1; i <= NF; i++) if ($i ~ /^passed;?$/) sum += $(i - 1) } END { print sum + 0 }' "$TEST_LOG")
-if [ "$PASSED" -eq 0 ]; then
-    fail "cargo test passed with no test run, so nothing was verified."
-fi
-echo "Tests OK: $PASSED passed"
-echo ""
 
 echo "$(date +%s) $(git rev-parse HEAD)" > "$MARKER_FILE"
 echo "All validation passed. Marker: $MARKER_FILE (commit $(git rev-parse --short=12 HEAD), valid 15 minutes)"

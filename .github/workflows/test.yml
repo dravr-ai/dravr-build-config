@@ -59,7 +59,7 @@ jobs:
       - name: Install ripgrep
         run: sudo apt-get install -y ripgrep
       - name: shellcheck the gate and its test
-        run: shellcheck -x -S warning validation/satellite-pre-push-validate.sh validation/test-satellite-pre-push-validate.sh
+        run: shellcheck -x -S warning validation/satellite-pre-push-validate.sh validation/satellite-remote-verdict.sh validation/test-satellite-pre-push-validate.sh
       - name: satellite pre-push gate
         run: bash validation/test-satellite-pre-push-validate.sh
 

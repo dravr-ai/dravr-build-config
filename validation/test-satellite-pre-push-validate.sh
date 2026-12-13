@@ -181,6 +181,66 @@ OUT=$(PATH="$TMP/oldcargo:$PATH" bash scripts/ci/pre-push-validate.sh 2>&1); ST=
 check "refuses cargo 1.96" 1 "$ST"
 says "names build.warnings" "$OUT" "predates build.warnings"
 
+# 12. a cloud CLEAN recorded for exactly HEAD's tree stands in for clippy and the tests
+printf '\n/// Returns one.\n#[must_use]\npub const fn one() -> u32 {\n    return 1;\n}\n' >> src/lib.rs
+git commit -qam "a clippy warning the cloud is said to have passed"
+VERDICT_FILE="$REPO/.git/satellite-remote-verdict"
+printf 'verdict=CLEAN\nscope=satellite-gate\nfeatures=--all-features\ntree=%s\n' "$(git rev-parse 'HEAD^{tree}')" > "$VERDICT_FILE"
+gate
+check "a cloud CLEAN for HEAD's tree skips the compile tiers" 0 "$ST"
+says "and says so" "$OUT" "Tiers 2-3: covered by the cloud"
+hook
+check "pre-push admits the marker it then writes" 0 "$HST"
+
+# 13. the record covers that tree only: an edit, another scope or another tree compiles again
+printf '\n// an edit after the run\n' >> src/lib.rs
+gate
+check "a working tree that differs from HEAD compiles" 1 "$ST"
+says "and clippy refuses the warning" "$OUT" "BLOCKED: clippy failed."
+git checkout -q -- src/lib.rs
+printf 'verdict=CLEAN\nscope=clippy\nfeatures=--all-features\ntree=%s\n' "$(git rev-parse 'HEAD^{tree}')" > "$VERDICT_FILE"
+gate
+check "a narrower scope does not stand in for the gate" 1 "$ST"
+says "and clippy refuses the warning" "$OUT" "BLOCKED: clippy failed."
+printf 'verdict=CLEAN\nscope=satellite-gate\nfeatures=--features extra\ntree=%s\n' "$(git rev-parse 'HEAD^{tree}')" > "$VERDICT_FILE"
+gate
+check "a CLEAN built under other features compiles" 1 "$ST"
+says "and clippy runs" "$OUT" "BLOCKED: clippy failed."
+git commit -q --allow-empty -m "an empty commit keeps the tree"
+printf 'verdict=CLEAN\nscope=satellite-gate\nfeatures=--all-features\ntree=%s\n' "$(git rev-parse 'HEAD~2^{tree}')" > "$VERDICT_FILE"
+gate
+check "a record for another tree compiles" 1 "$ST"
+says "and clippy refuses the warning" "$OUT" "BLOCKED: clippy failed."
+rm -f "$VERDICT_FILE"
+git reset -q --hard HEAD~2
+
+# 14. record pins a CLEAN only for this checkout's patch, once the full gate was sent with it
+VERDICT="$HERE/satellite-remote-verdict.sh"
+sha256_of() { if command -v sha256sum >/dev/null 2>&1; then sha256sum | cut -c1-64; else shasum -a 256 | cut -c1-64; fi; }
+git update-ref refs/remotes/origin/main HEAD
+printf '\n// a change the cloud built\n' >> src/lib.rs
+printf '// ABOUTME: an untracked file the cloud built\n// ABOUTME: it reaches the patch as a creation\n' > src/extra.rs
+PATCH_SHA=$(bash "$VERDICT" patch HEAD | sha256_of)
+OUT=$(bash "$VERDICT" record "$PATCH_SHA" 2>&1); ST=$?
+check "record refuses a patch the full gate was never sent with" 2 "$ST"
+says "and says so" "$OUT" "was never sent with this patch"
+bash "$VERDICT" sent "$PATCH_SHA"
+OUT=$(bash "$VERDICT" record "0000000000000000000000000000000000000000000000000000000000000000" 2>&1); ST=$?
+check "record refuses another run's patch sha" 2 "$ST"
+says "and says so" "$OUT" "is not this checkout's"
+[ -f "$VERDICT_FILE" ] && bad "a refused record wrote a verdict" || ok "a refused record writes no verdict"
+OUT=$(bash "$VERDICT" record "$PATCH_SHA" 2>&1); ST=$?
+check "record accepts this checkout's sent patch" 0 "$ST"
+OUT=$(bash "$VERDICT" check 2>&1); ST=$?
+check "the change is not covered while it is uncommitted" 1 "$ST"
+git add -A && git commit -qm "the change the cloud built"
+OUT=$(bash "$VERDICT" check 2>&1); ST=$?
+check "committing exactly that change is covered" 0 "$ST"
+says "and says so" "$OUT" "covers HEAD's tree"
+rm -f "$VERDICT_FILE" "$REPO/.git/satellite-remote-sent"
+git reset -q --hard HEAD~1
+git update-ref -d refs/remotes/origin/main
+
 echo ""
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
