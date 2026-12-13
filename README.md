@@ -179,7 +179,10 @@ of this whole gate on a satellite's change stands in for Tiers 2 and 3 once its 
 with `validation/satellite-remote-verdict.sh`:
 
 1. `satellite-remote-verdict.sh patch <merge-base>` is the diff to send, and `sent <sha>` notes
-   that the full gate is being sent with it.
+   that the full gate is being sent with it. A satellite's `.claude/remote-trigger.json` names both
+   as `patch_command`/`sent_command`, with `default_label: satellite-gate`, so the platform's
+   remote-trigger skill builds the run; `sent` ignores any other label, so a narrower `--cmd`
+   run can never be recorded as the gate.
 2. The cloud applies the patch and runs `scripts/ci/pre-push-validate.sh` (with a Postgres server
    where the repo's suite needs one).
 3. On `VERDICT: CLEAN`, `record <sha>` pins the verdict to the git tree that was built. It refuses

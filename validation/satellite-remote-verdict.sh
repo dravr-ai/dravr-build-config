@@ -15,7 +15,10 @@
 #   satellite-remote-verdict.sh patch <base>          the diff the cloud applies: tracked changes
 #                                                     against <base> plus every untracked file
 #   satellite-remote-verdict.sh tree                  tree id of the working state (index untouched)
-#   satellite-remote-verdict.sh sent <patch-sha>      notes that the full gate was sent with this patch
+#   satellite-remote-verdict.sh sent <patch-sha> [<label>]
+#                                                     notes that the full gate was sent with this patch;
+#                                                     a label other than satellite-gate (a narrower
+#                                                     --cmd run) is not noted
 #   satellite-remote-verdict.sh record <patch-sha>    after VERDICT: CLEAN; refuses a patch sha that is
 #                                                     not this checkout's, or one never sent; pins
 #                                                     the tree and SATELLITE_FEATURES
@@ -74,7 +77,10 @@ cmd_tree() {
 }
 
 cmd_sent() {
-    local sha="${1:?usage: sent <patch-sha>}"
+    local sha="${1:?usage: sent <patch-sha> [<label>]}" label="${2:-$SCOPE}"
+    # remote-trigger.sh prepare calls this for every run it sends, with the run's label: only a
+    # run of the whole gate (the policy's default_label) may later be recorded as one.
+    [ "$label" = "$SCOPE" ] || return 0
     printf '%s\t%s\n' "$sha" "$SCOPE" >> "$SENT"
 }
 
@@ -116,5 +122,5 @@ case "${1:-}" in
     sent) shift; cmd_sent "$@" ;;
     record) shift; cmd_record "$@" ;;
     check) cmd_check ;;
-    *) sed -n '15,22p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+    *) sed -n '15,25p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

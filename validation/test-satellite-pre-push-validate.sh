@@ -224,7 +224,11 @@ PATCH_SHA=$(bash "$VERDICT" patch HEAD | sha256_of)
 OUT=$(bash "$VERDICT" record "$PATCH_SHA" 2>&1); ST=$?
 check "record refuses a patch the full gate was never sent with" 2 "$ST"
 says "and says so" "$OUT" "was never sent with this patch"
-bash "$VERDICT" sent "$PATCH_SHA"
+bash "$VERDICT" sent "$PATCH_SHA" "cargo clippy --all-targets"
+OUT=$(bash "$VERDICT" record "$PATCH_SHA" 2>&1); ST=$?
+check "record refuses a patch sent only with a narrower command" 2 "$ST"
+says "and says so" "$OUT" "was never sent with this patch"
+bash "$VERDICT" sent "$PATCH_SHA" satellite-gate
 OUT=$(bash "$VERDICT" record "0000000000000000000000000000000000000000000000000000000000000000" 2>&1); ST=$?
 check "record refuses another run's patch sha" 2 "$ST"
 says "and says so" "$OUT" "is not this checkout's"
