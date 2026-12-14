@@ -36,6 +36,9 @@ SCOPE="satellite-gate"
 
 die() { echo "satellite-remote-verdict: $*" >&2; exit 2; }
 
+# Resolved before the cd below, so the usage text reads this file from any directory.
+SELF="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
+
 ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || die "not inside a git checkout"
 cd "$ROOT"
 
@@ -136,5 +139,5 @@ case "${1:-}" in
     sent) shift; cmd_sent "$@" ;;
     record) shift; cmd_record "$@" ;;
     check) cmd_check ;;
-    *) sed -n '15,25p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+    *) sed -n '/^#   satellite-remote-verdict.sh patch /,/^#   satellite-remote-verdict.sh check /p' "$SELF" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

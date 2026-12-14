@@ -217,6 +217,10 @@ git reset -q --hard HEAD~2
 # 14. record pins a CLEAN only for this checkout's patch, once the full gate was sent with it
 VERDICT="$HERE/satellite-remote-verdict.sh"
 sha256_of() { if command -v sha256sum >/dev/null 2>&1; then sha256sum | cut -c1-64; else shasum -a 256 | cut -c1-64; fi; }
+# with no command it prints every command, called by a relative path from below its checkout's root
+OUT=$(cd "$HERE" && bash ./satellite-remote-verdict.sh 2>&1); ST=$?
+check "usage exits 2" 2 "$ST"
+says "usage lists the check command" "$OUT" "satellite-remote-verdict.sh check"
 git update-ref refs/remotes/origin/main HEAD
 printf '\n// a change the cloud built\n' >> src/lib.rs
 printf '// ABOUTME: an untracked file the cloud built\n// ABOUTME: it reaches the patch as a creation\n' > src/extra.rs
