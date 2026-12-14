@@ -1,40 +1,40 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Copyright (c) 2026 dravr.ai
-# ABOUTME: Pins a cloud satellite-gate CLEAN to the git tree it built, so the satellite gate can skip its compile
-# ABOUTME: patch = the diff sent to the cloud; tree = its git tree id; record/check trust a CLEAN for that tree only
+# ABOUTME: Pins a cloud CLEAN to the git tree it built, so a pre-push gate can skip the compile that run already did
+# ABOUTME: patch = the diff sent to the cloud; tree = its git tree id; record/check trust a CLEAN of one scope for that tree only
 #
 # Rust compiles run in a Claude Code on the web session, never on the Mac (ChefFamille,
-# 2026-12-11). A shell cannot reach that session, so satellite-pre-push-validate.sh cannot ask
-# it anything. Instead the session records the CLEAN verdict it read, pinned to the git TREE
-# that was built, and the gate skips its clippy and test tiers only when HEAD's tree is that
-# tree. A tree id is equal exactly when the content is equal, so an edit after the run, an
-# untracked file the run saw and the commit didn't, or a verdict for another branch all leave
-# the tiers to run. No record, or any mismatch, means the gate compiles as before.
+# 2026-12-11). A shell cannot reach that session, so a pre-push gate cannot ask it anything.
+# Instead the session records the CLEAN verdict it read, pinned to the git TREE that was built,
+# and the gate skips its compile tiers only when HEAD's tree is that tree. A tree id is equal
+# exactly when the content is equal, so an edit after the run, an untracked file the run saw and
+# the commit didn't, or a verdict for another branch all leave the tiers to run. No record, or
+# any mismatch, proves nothing. This is the one copy: dravr-platform and every satellite call it
+# from their .build checkout.
 #
-#   satellite-remote-verdict.sh patch <base>          the diff the cloud applies: tracked changes
-#                                                     against <base> plus every untracked file
-#   satellite-remote-verdict.sh tree                  tree id of the working state (index untouched)
-#   satellite-remote-verdict.sh sent <patch-sha> [<label>]
-#                                                     notes that the full gate was sent with this patch;
-#                                                     a label other than satellite-gate (a narrower
-#                                                     --cmd run) is not noted
-#   satellite-remote-verdict.sh record <patch-sha>    after VERDICT: CLEAN; refuses a patch sha that is
-#                                                     not this checkout's, or one never sent; pins
-#                                                     the tree and SATELLITE_FEATURES (read from
-#                                                     scripts/ci/pre-push-validate.sh when unset)
-#   satellite-remote-verdict.sh check                 exit 0 when a CLEAN covers HEAD's tree
+#   remote-verdict.sh patch <base>                the diff the cloud applies: tracked changes
+#                                                 against <base> plus every untracked file
+#   remote-verdict.sh tree                        tree id of the working state (index untouched)
+#   remote-verdict.sh sent <patch-sha> <scope>    notes that a run of <scope> was sent with this patch
+#   remote-verdict.sh record <patch-sha> <scope>  after VERDICT: CLEAN; refuses a patch sha that is
+#                                                 not this checkout's, or a scope never sent with it;
+#                                                 pins the tree, the scope and the cargo features
+#   remote-verdict.sh check <scope>               exit 0 when a CLEAN of <scope> covers HEAD's tree
 #
-# The record lives in the per-worktree git dir as <git-dir>/satellite-remote-verdict, the sent
-# ledger beside it as <git-dir>/satellite-remote-sent. The ledger is what stops a CLEAN from a
-# narrower run (clippy alone, one test target) being recorded as the whole gate: the patch sha is
-# the same for every command run on the same tree.
+# Scopes are the gate's own names: a satellite gate checks satellite-gate (the whole
+# satellite-pre-push-validate.sh), dravr-platform checks compile-gate (remote-compile-gate.sh).
+# The features pinned are SATELLITE_FEATURES, or the assignment in scripts/ci/pre-push-validate.sh
+# when unset, or --all-features: the same tree built under other features is not what was checked.
+#
+# The record lives in the per-worktree git dir as <git-dir>/remote-verdict, the sent ledger
+# beside it as <git-dir>/remote-verdict-sent. The ledger is what stops a CLEAN from a narrower
+# run (clippy alone, one package) being recorded as the whole gate: the patch sha is the same for
+# every command run on the same tree.
 
 set -euo pipefail
 
-SCOPE="satellite-gate"
-
-die() { echo "satellite-remote-verdict: $*" >&2; exit 2; }
+die() { echo "remote-verdict: $*" >&2; exit 2; }
 
 # Resolved before the cd below, so the usage text reads this file from any directory.
 SELF="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
@@ -58,8 +58,8 @@ else
     FEATURES="${FEATURES:---all-features}"
 fi
 GIT_DIR_ABS=$(git rev-parse --absolute-git-dir)
-RECORD="$GIT_DIR_ABS/satellite-remote-verdict"
-SENT="$GIT_DIR_ABS/satellite-remote-sent"
+RECORD="$GIT_DIR_ABS/remote-verdict"
+SENT="$GIT_DIR_ABS/remote-verdict-sent"
 
 sha256() { if command -v sha256sum >/dev/null 2>&1; then sha256sum | cut -c1-64; else shasum -a 256 | cut -c1-64; fi; }
 
@@ -94,43 +94,41 @@ cmd_tree() {
 }
 
 cmd_sent() {
-    local sha="${1:?usage: sent <patch-sha> [<label>]}" label="${2:-$SCOPE}"
-    # remote-trigger.sh prepare calls this for every run it sends, with the run's label: only a
-    # run of the whole gate (the policy's default_label) may later be recorded as one.
-    [ "$label" = "$SCOPE" ] || return 0
-    printf '%s\t%s\n' "$sha" "$SCOPE" >> "$SENT"
+    local sha="${1:?usage: sent <patch-sha> <scope>}" scope="${2:?usage: sent <patch-sha> <scope>}"
+    printf '%s\t%s\n' "$sha" "$scope" >> "$SENT"
 }
 
 cmd_record() {
-    local reported="${1:?usage: record <patch-sha>}"
+    local reported="${1:?usage: record <patch-sha> <scope>}" scope="${2:?usage: record <patch-sha> <scope>}"
     local base actual tree
     git fetch -q origin main 2>/dev/null || true
     base=$(git merge-base HEAD origin/main) || die "no merge-base with origin/main"
     actual=$(cmd_patch "$base" | sha256)
     [ "$reported" = "$actual" ] || die "the report's patch sha $reported is not this checkout's ($actual): the tree changed since the run, or the report is another run's. Nothing recorded."
-    [ -f "$SENT" ] && grep -qxF -- "$(printf '%s\t%s' "$actual" "$SCOPE")" "$SENT" \
-        || die "the full gate was never sent with this patch ($actual): a CLEAN counts only for the command that produced it. Nothing recorded."
+    [ -f "$SENT" ] && grep -qxF -- "$(printf '%s\t%s' "$actual" "$scope")" "$SENT" \
+        || die "no run of scope '$scope' was sent with this patch ($actual): a CLEAN counts only for the command that produced it. Nothing recorded."
     tree=$(cmd_tree)
     printf 'verdict=CLEAN\nscope=%s\nfeatures=%s\ntree=%s\nbase=%s\npatch_sha=%s\nrecorded=%s\n' \
-        "$SCOPE" "$FEATURES" "$tree" "$base" "$actual" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$RECORD"
-    echo "recorded: CLEAN ($SCOPE) for tree $tree"
+        "$scope" "$FEATURES" "$tree" "$base" "$actual" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$RECORD"
+    echo "recorded: CLEAN ($scope) for tree $tree"
 }
 
 field() { sed -n "s/^$1=//p" "$RECORD" | head -1; }
 
 cmd_check() {
-    [ -f "$RECORD" ] || { echo "no cloud satellite-gate verdict recorded"; return 1; }
+    local want="${1:?usage: check <scope>}"
+    [ -f "$RECORD" ] || { echo "no cloud verdict recorded"; return 1; }
     local verdict scope features tree head
     verdict=$(field verdict); scope=$(field scope); features=$(field features); tree=$(field tree)
     head=$(git rev-parse 'HEAD^{tree}')
     [ "$verdict" = "CLEAN" ] || { echo "recorded verdict is '$verdict', not CLEAN"; return 1; }
-    [ "$scope" = "$SCOPE" ] || { echo "recorded scope is '$scope', not $SCOPE"; return 1; }
+    [ "$scope" = "$want" ] || { echo "recorded scope is '$scope', not $want"; return 1; }
     [ "$features" = "$FEATURES" ] || { echo "recorded features '$features' are not this gate's '$FEATURES'"; return 1; }
     [ "$tree" = "$head" ] || { echo "recorded tree $tree is not HEAD's tree $head"; return 1; }
     # A dirty tree is not HEAD's tree: the push carries HEAD, the run built HEAD, but the
     # working copy the marker is written from must be the same content too.
     [ "$(cmd_tree)" = "$head" ] || { echo "the working tree differs from HEAD"; return 1; }
-    echo "cloud satellite-gate CLEAN covers HEAD's tree $head"
+    echo "cloud $want CLEAN covers HEAD's tree $head"
 }
 
 case "${1:-}" in
@@ -138,6 +136,6 @@ case "${1:-}" in
     tree) cmd_tree ;;
     sent) shift; cmd_sent "$@" ;;
     record) shift; cmd_record "$@" ;;
-    check) cmd_check ;;
-    *) sed -n '/^#   satellite-remote-verdict.sh patch /,/^#   satellite-remote-verdict.sh check /p' "$SELF" | sed 's/^# \{0,1\}//'; exit 2 ;;
+    check) shift; cmd_check "$@" ;;
+    *) sed -n '/^#   remote-verdict.sh patch /,/^#   remote-verdict.sh check /p' "$SELF" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

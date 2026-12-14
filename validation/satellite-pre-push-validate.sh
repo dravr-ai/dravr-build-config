@@ -2,12 +2,13 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Copyright (c) 2026 dravr.ai
 # ABOUTME: The pre-push gate every dravr-* satellite runs through its scripts/ci/pre-push-validate.sh
-# ABOUTME: Architectural validation, fmt, clippy and the workspace tests (or a cloud CLEAN for HEAD's tree), then the marker
+# ABOUTME: Architectural validation and fmt, then clippy and the tests proven by the cloud or branch CI (never compiled by default), then the marker
 #
 # A satellite's scripts/ci/pre-push-validate.sh is a thin wrapper: it cds to its
 # repo root, sets SATELLITE_FEATURES and execs this script. hooks/pre-push sees that
 # wrapper, stops running its inline clippy gate, and admits a push only when the
-# marker this script writes names HEAD and is under 15 minutes old.
+# marker this script writes names HEAD and is under 15 minutes old (and, for a
+# deferred marker, every destination of the push is a feature/* or claude/* branch).
 #
 # Input (environment):
 #   SATELLITE_FEATURES  cargo feature arguments for clippy and the tests, split on
@@ -16,7 +17,8 @@
 #                       current directory's git repository.
 #
 # Output: $(git rev-parse --absolute-git-dir)/validation-passed holding
-# "<unix time> <HEAD sha>", written only when every tier passed. Any earlier
+# "<unix time> <HEAD sha>", or "<unix time> <HEAD sha> deferred" when Tiers 2-3 were left to the
+# branch's CI, written only when every tier passed. Any earlier
 # marker is removed first, so a failed run never leaves one behind.
 
 set -euo pipefail
@@ -70,14 +72,24 @@ fi
 echo "Format OK"
 echo ""
 
-# Tiers 2 and 3 compile. Rust compiles run in the cloud (ChefFamille, 2026-12-11): a cloud run
-# of this whole gate on exactly HEAD's tree, recorded by satellite-remote-verdict.sh, stands in
-# for them. No record, or a record for any other tree, compiles here as before.
-if COVERED=$(bash "$SCRIPT_DIR/satellite-remote-verdict.sh" check 2>&1); then
+# Tiers 2 and 3 compile, and Rust compiles never run on the Mac (ChefFamille, 2026-12-11). The
+# first of these that holds stands in for them; with none, the gate refuses rather than compile:
+#   1. a cloud run of this whole gate on exactly HEAD's tree, recorded by remote-verdict.sh;
+#   2. green branch CI on a commit with HEAD's tree, per scripts/ci/branch-ci-proof.tiers;
+#   3. REMOTE_TRIGGER_LOCAL=1, only when ChefFamille asked for a local compile;
+#   4. HEAD on a feature/* or claude/* branch: that branch's CI runs both tiers on this push. The
+#      marker says "deferred", and hooks/pre-push admits it only for pushes whose every
+#      destination is a feature/* or claude/* branch, so it can never carry a push to main.
+DEFERRED=""
+if COVERED=$(bash "$SCRIPT_DIR/remote-verdict.sh" check satellite-gate 2>&1); then
     echo "--- Tiers 2-3: covered by the cloud ---"
     echo "$COVERED"
     echo ""
-else
+elif PROVEN=$(bash "$SCRIPT_DIR/branch-ci-proof.sh" check gate 2>&1); then
+    echo "--- Tiers 2-3: covered by branch CI ---"
+    echo "$PROVEN"
+    echo ""
+elif [ "${REMOTE_TRIGGER_LOCAL:-}" = 1 ]; then
     echo "--- Tier 2: cargo clippy --workspace --all-targets ${FEATURE_ARGS[*]} ---"
     if ! cargo clippy --workspace --all-targets "${FEATURE_ARGS[@]}" --quiet; then
         fail "clippy failed."
@@ -101,7 +113,29 @@ else
     fi
     echo "Tests OK: $PASSED passed"
     echo ""
+else
+    BRANCH=$(git symbolic-ref --short -q HEAD || true)
+    case "$BRANCH" in
+        feature/*|claude/*)
+            echo "--- Tiers 2-3: deferred to $BRANCH's CI ---"
+            echo "Its CI runs clippy and the tests on this push. The marker admits a push to feature/*"
+            echo "or claude/* branches only; landing on main needs a cloud CLEAN or that green CI."
+            echo ""
+            DEFERRED=" deferred" ;;
+        *)
+            fail "Tiers 2-3 would compile here, and nothing proves HEAD's tree:
+  cloud:     $COVERED
+  branch CI: $PROVEN
+  Any of these passes it:
+    1. the cloud gate on exactly this tree: commit first, then
+         .claude/skills/remote-trigger/remote-trigger.sh prepare   (from a dravr-platform checkout)
+       RemoteTrigger create with the body it prints, and on VERDICT: CLEAN
+         .build/validation/remote-verdict.sh record <PATCH_SHA> satellite-gate
+    2. push this commit to a feature/* or claude/* branch, and once its CI is green land the same
+       tree; a private repo out of Actions minutes runs that CI with private-ci.sh run
+    3. only when ChefFamille asked for a local compile: REMOTE_TRIGGER_LOCAL=1 ./scripts/ci/pre-push-validate.sh" ;;
+    esac
 fi
 
-echo "$(date +%s) $(git rev-parse HEAD)" > "$MARKER_FILE"
+echo "$(date +%s) $(git rev-parse HEAD)$DEFERRED" > "$MARKER_FILE"
 echo "All validation passed. Marker: $MARKER_FILE (commit $(git rev-parse --short=12 HEAD), valid 15 minutes)"

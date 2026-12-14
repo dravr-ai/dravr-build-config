@@ -58,8 +58,10 @@ jobs:
           components: clippy, rustfmt
       - name: Install ripgrep
         run: sudo apt-get install -y ripgrep
-      - name: shellcheck the gate and its test
-        run: shellcheck -x -S warning validation/satellite-pre-push-validate.sh validation/satellite-remote-verdict.sh validation/test-satellite-pre-push-validate.sh
+      - name: shellcheck the gate, its proofs and their tests
+        run: shellcheck -x -S warning validation/satellite-pre-push-validate.sh validation/remote-verdict.sh validation/branch-ci-proof.sh validation/branch-ci-proof-table.sh validation/test-satellite-pre-push-validate.sh validation/test-branch-ci-proof.sh
+      - name: branch-CI proof
+        run: bash validation/test-branch-ci-proof.sh
       - name: satellite pre-push gate
         run: bash validation/test-satellite-pre-push-validate.sh
 

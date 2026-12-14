@@ -174,24 +174,40 @@ only when its `.build` pointer moves to a commit that has it.
 `SATELLITE_FEATURES` defaults to `--all-features`; set it to what the repo's CI passes. Any earlier
 marker is deleted first, so only a run that passed every tier leaves one.
 
-Rust compiles run in a Claude Code on the web session, never on the Mac (2026-12-11). A cloud run
-of this whole gate on a satellite's change stands in for Tiers 2 and 3 once its CLEAN is recorded
-with `validation/satellite-remote-verdict.sh`:
+Rust compiles never run on the Mac (ChefFamille, 2026-12-11), so Tiers 2 and 3 do not compile by
+default. The first of these that holds stands in for them, and with none the gate refuses and names
+the remedies:
 
-1. `satellite-remote-verdict.sh patch <merge-base>` is the diff to send, and `sent <sha>` notes
-   that the full gate is being sent with it. A satellite's `.claude/remote-trigger.json` names both
-   as `patch_command`/`sent_command`, with `default_label: satellite-gate`, so the platform's
-   remote-trigger skill builds the run; `sent` ignores any other label, so a narrower `--cmd`
-   run can never be recorded as the gate.
-2. The cloud applies the patch and runs `scripts/ci/pre-push-validate.sh` (with a Postgres server
-   where the repo's suite needs one).
-3. On `VERDICT: CLEAN`, `record <sha>` pins the verdict to the git tree that was built. It refuses
-   a sha that is not this checkout's current patch, or one the full gate was never sent with.
+1. **A cloud CLEAN of this whole gate on exactly HEAD's tree**, recorded with
+   `validation/remote-verdict.sh`, the one verdict script dravr-platform uses too:
+   - `remote-verdict.sh patch <merge-base>` is the diff to send, and `sent <sha> <scope>` notes
+     what was sent with it. A satellite's `.claude/remote-trigger.json` names both as
+     `patch_command`/`sent_command` with `default_label: satellite-gate`, so the platform's
+     remote-trigger skill builds the run.
+   - The cloud applies the patch and runs `scripts/ci/pre-push-validate.sh`.
+   - On `VERDICT: CLEAN`, `record <sha> satellite-gate` pins it to the tree that was built, with
+     the scope and the cargo features. It refuses a sha that is not this checkout's patch, or a
+     scope never sent with it, so a narrower `--cmd` run is never recorded as the gate.
+   The gate trusts it only while HEAD's tree, and the working tree, are that tree.
+2. **Green branch CI on a commit with HEAD's tree**, read by `validation/branch-ci-proof.sh check
+   gate` against the repo's `scripts/ci/branch-ci-proof.tiers`: one tab-separated
+   `gate <workflow file> <job> <step>` row per job and step that runs clippy or the tests. Only a
+   completed push run whose every named job and step succeeded counts, and any API failure proves
+   nothing. A repo without the file has no branch-CI proof. `validation/branch-ci-proof-table.sh` checks the
+   table against the repo's workflow files, both ways; a repo that keeps a table runs it in its CI.
+3. **`REMOTE_TRIGGER_LOCAL=1`** compiles both tiers here, only when ChefFamille asked for it.
+4. **HEAD on a `feature/*` or `claude/*` branch** defers both tiers to that branch's CI. The marker
+   then reads `<time> <sha> deferred`, and `hooks/pre-push` admits it only for a push whose every
+   destination is a `feature/*` or `claude/*` branch: landing the tree on main needs proof 1 or 2,
+   which the re-run gate finds once that CI is green.
 
-The gate then skips Tiers 2 and 3 only while HEAD's tree, and the working tree, are that tree. Any
-further edit, another branch or another scope compiles as before.
-`validation/test-satellite-pre-push-validate.sh` makes every tier fire on a throwaway crate and
-proves the hook admits the marker.
+The inline gate (a Rust repo with no wrapper) follows the same rule without the proofs: a push to
+`feature/*` or `claude/*` branches leaves clippy to their CI, anything else is refused unless
+`REMOTE_TRIGGER_LOCAL=1`. A repo gets the proofs by adopting the wrapper.
+
+`validation/test-satellite-pre-push-validate.sh` makes every tier fire on a throwaway crate, every
+proof stand in or refuse, and the hook admit each marker only where it may;
+`validation/test-branch-ci-proof.sh` drives the proof against a stub GitHub.
 
 ## Rust toolchain pin
 

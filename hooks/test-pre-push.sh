@@ -176,6 +176,74 @@ rm -rf "$GATED" && ln -s missing "$GATED"
 OUT=$(git -c core.hooksPath="$HOOKS" push origin main 2>&1); RC=$?
 gated "a dangling gated-paths link gates every push"
 
+# The marker's third word says how Tiers 2-3 were proven. No word is a proof the gate ran, and
+# "deferred" is judged by destination elsewhere; any other word is one no gate writes.
+echo "pre-push: the marker's proof word"
+rm -f "$GATED"
+printf '^README\\.md$\n' > "$GATED"
+printf '%s %s\n' "$(date +%s)" "$(git rev-parse HEAD)" > .git/validation-passed
+OUT=$(git -c core.hooksPath="$HOOKS" push origin main 2>&1); RC=$?
+check "a fresh marker with no proof word admits the push" 0 "$RC"
+says "  …through the marker gate" "$OUT" "Validation marker OK"
+printf 'change\n' >> README.md && git add README.md && git -c core.hooksPath="$TMP/none" commit -qm "docs: proof word"
+printf '%s %s proven-somehow\n' "$(date +%s)" "$(git rev-parse HEAD)" > .git/validation-passed
+OUT=$(git -c core.hooksPath="$HOOKS" push origin main 2>&1); RC=$?
+check "a marker ending in a word no gate writes is refused" 1 "$RC"
+says "and names the word" "$OUT" "ends in 'proven-somehow', a word no gate writes"
+# The marker covers HEAD: a push of another commit is refused though HEAD's marker is fresh.
+printf 'other\n' >> README.md && git add README.md && git -c core.hooksPath="$TMP/none" commit -qm "docs: other"
+printf '%s %s\n' "$(date +%s)" "$(git rev-parse HEAD)" > .git/validation-passed
+OUT=$(git -c core.hooksPath="$HOOKS" push origin HEAD~1:refs/heads/main 2>&1); RC=$?
+check "a marker for HEAD does not carry a push of another commit" 1 "$RC"
+says "and names both commits" "$OUT" "but the marker covers"
+rm -f .git/validation-passed "$GATED"
+
+# The inline gate (a repo without scripts/ci/pre-push-validate.sh) never compiles by default
+# (ChefFamille, 2026-12-11): a Rust push to feature/* or claude/* leaves clippy to that branch's
+# CI, a push anywhere else is refused, and only REMOTE_TRIGGER_LOCAL=1 runs clippy here. A stub
+# cargo stands in for the toolchain and notes every clippy call, so no case compiles anything.
+echo "pre-push: inline clippy gate"
+git init -q --bare "$TMP/inline-remote.git"
+mkdir -p "$TMP/inline/.build/validation" "$TMP/inline/src" "$TMP/cargo-stub" && cd "$TMP/inline" || exit 1
+git init -q . && git config user.name "Ada Human" && git config user.email ada@example.com
+git remote add origin "$TMP/inline-remote.git"
+printf '[package]\nname = "demo"\nversion = "0.1.0"\n' > Cargo.toml
+printf '#!/bin/bash\nexit 0\n' > .build/validation/validate.sh
+printf 'pub fn one() -> u32 {\n    1\n}\n' > src/lib.rs
+printf '.build/\n' > .gitignore
+git add -A && git -c core.hooksPath="$TMP/none" commit -qm "chore: seed"
+git -c core.hooksPath="$TMP/none" push -q origin main 2>/dev/null
+cat > "$TMP/cargo-stub/cargo" <<EOF
+#!/bin/bash
+case "\$1" in
+    --version) echo "cargo 1.99.0 (stub)" ;;
+    clippy) echo clippy >> "$TMP/cargo-stub/calls" ;;
+esac
+exit 0
+EOF
+chmod +x "$TMP/cargo-stub/cargo"
+inline_push() { # <destination branch> [env assignment] — commits one Rust change and pushes it
+    rm -f "$TMP/cargo-stub/calls"
+    git reset -q --hard origin/main
+    printf '// change %s\n' "$RANDOM" >> src/lib.rs
+    git add src/lib.rs && git -c core.hooksPath="$TMP/none" commit -qm "fix: change"
+    OUT=$(env PATH="$TMP/cargo-stub:$PATH" ${2:-} git -c core.hooksPath="$HOOKS" push origin "HEAD:refs/heads/$1" 2>&1); RC=$?
+}
+clippy_ran() { [ -s "$TMP/cargo-stub/calls" ]; }
+inline_push main
+check "a Rust push to main with no proof is refused" 1 "$RC"
+says "and says what passes it" "$OUT" "Push to a feature/* or claude/* branch"
+clippy_ran && bad "the refusal ran clippy" || ok "the refusal compiles nothing"
+inline_push feature/work
+check "a Rust push to a feature/* branch goes through" 0 "$RC"
+says "with clippy left to its CI" "$OUT" "clippy deferred to the CI of refs/heads/feature/work"
+clippy_ran && bad "the deferral ran clippy" || ok "the deferral compiles nothing"
+inline_push claude/work
+check "and to a claude/* branch" 0 "$RC"
+inline_push main REMOTE_TRIGGER_LOCAL=1
+check "REMOTE_TRIGGER_LOCAL=1 runs clippy here instead" 0 "$RC"
+clippy_ran && ok "and clippy ran" || bad "REMOTE_TRIGGER_LOCAL=1 did not run clippy"
+
 echo
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

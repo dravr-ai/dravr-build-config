@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Copyright (c) 2026 dravr.ai
 # ABOUTME: Tests satellite-pre-push-validate.sh by making every tier fire on a throwaway cargo crate
-# ABOUTME: Also proves hooks/pre-push accepts the marker it writes; no network, no dependencies
+# ABOUTME: Also proves hooks/pre-push admits the marker it writes only for the destinations it covers; no network
 
 set -u
 
@@ -94,7 +94,10 @@ chmod +x scripts/ci/pre-push-validate.sh
 git add -A && git commit -qm "fixture" || { echo "setup failed"; exit 1; }
 
 MARKER="$REPO/.git/validation-passed"
-gate()  { OUT=$(bash scripts/ci/pre-push-validate.sh 2>&1); ST=$?; }
+# The compile cases ask for the local compile explicitly: without a proof the gate refuses.
+gate()  { OUT=$(REMOTE_TRIGGER_LOCAL=1 bash scripts/ci/pre-push-validate.sh 2>&1); ST=$?; }
+# The gate as a push runs it: no proof means no compile.
+proofgate() { OUT=$(bash scripts/ci/pre-push-validate.sh 2>&1); ST=$?; }
 hook()  { HOUT=$(bash "$HOOK" < /dev/null 2>&1); HST=$?; }
 reset() { git checkout -q -- . && git clean -qfd; }
 
@@ -117,10 +120,10 @@ check "pre-push admits the fresh marker" 0 "$HST"
 says "pre-push took the marker branch" "$HOUT" "Validation marker OK"
 
 # 3. SATELLITE_FEATURES reaches clippy and the tests
-OUT=$(SATELLITE_FEATURES="--no-default-features" bash scripts/ci/pre-push-validate.sh 2>&1); ST=$?
+OUT=$(REMOTE_TRIGGER_LOCAL=1 SATELLITE_FEATURES="--no-default-features" bash scripts/ci/pre-push-validate.sh 2>&1); ST=$?
 check "passes with the repo's own features" 0 "$ST"
 says "the feature-gated test is left out without the feature" "$OUT" "Tests OK: 2 passed"
-OUT=$(SATELLITE_FEATURES="--features extra" bash scripts/ci/pre-push-validate.sh 2>&1); ST=$?
+OUT=$(REMOTE_TRIGGER_LOCAL=1 SATELLITE_FEATURES="--features extra" bash scripts/ci/pre-push-validate.sh 2>&1); ST=$?
 says "the feature-gated test runs with --features extra" "$OUT" "Tests OK: 3 passed"
 
 # 4. a commit after validation is not covered by the marker
@@ -184,7 +187,7 @@ says "names build.warnings" "$OUT" "predates build.warnings"
 # 12. a cloud CLEAN recorded for exactly HEAD's tree stands in for clippy and the tests
 printf '\n/// Returns one.\n#[must_use]\npub const fn one() -> u32 {\n    return 1;\n}\n' >> src/lib.rs
 git commit -qam "a clippy warning the cloud is said to have passed"
-VERDICT_FILE="$REPO/.git/satellite-remote-verdict"
+VERDICT_FILE="$REPO/.git/remote-verdict"
 printf 'verdict=CLEAN\nscope=satellite-gate\nfeatures=--all-features\ntree=%s\n' "$(git rev-parse 'HEAD^{tree}')" > "$VERDICT_FILE"
 gate
 check "a cloud CLEAN for HEAD's tree skips the compile tiers" 0 "$ST"
@@ -215,37 +218,47 @@ rm -f "$VERDICT_FILE"
 git reset -q --hard HEAD~2
 
 # 14. record pins a CLEAN only for this checkout's patch, once the full gate was sent with it
-VERDICT="$HERE/satellite-remote-verdict.sh"
+VERDICT="$HERE/remote-verdict.sh"
 sha256_of() { if command -v sha256sum >/dev/null 2>&1; then sha256sum | cut -c1-64; else shasum -a 256 | cut -c1-64; fi; }
 # with no command it prints every command, called by a relative path from below its checkout's root
-OUT=$(cd "$HERE" && bash ./satellite-remote-verdict.sh 2>&1); ST=$?
+OUT=$(cd "$HERE" && bash ./remote-verdict.sh 2>&1); ST=$?
 check "usage exits 2" 2 "$ST"
-says "usage lists the check command" "$OUT" "satellite-remote-verdict.sh check"
+says "usage lists the check command" "$OUT" "remote-verdict.sh check <scope>"
 git update-ref refs/remotes/origin/main HEAD
 printf '\n// a change the cloud built\n' >> src/lib.rs
 printf '// ABOUTME: an untracked file the cloud built\n// ABOUTME: it reaches the patch as a creation\n' > src/extra.rs
 PATCH_SHA=$(bash "$VERDICT" patch HEAD | sha256_of)
-OUT=$(bash "$VERDICT" record "$PATCH_SHA" 2>&1); ST=$?
+OUT=$(bash "$VERDICT" record "$PATCH_SHA" satellite-gate 2>&1); ST=$?
 check "record refuses a patch the full gate was never sent with" 2 "$ST"
-says "and says so" "$OUT" "was never sent with this patch"
+says "and says so" "$OUT" "no run of scope 'satellite-gate' was sent with this patch"
 bash "$VERDICT" sent "$PATCH_SHA" "cargo clippy --all-targets"
-OUT=$(bash "$VERDICT" record "$PATCH_SHA" 2>&1); ST=$?
+OUT=$(bash "$VERDICT" record "$PATCH_SHA" satellite-gate 2>&1); ST=$?
 check "record refuses a patch sent only with a narrower command" 2 "$ST"
-says "and says so" "$OUT" "was never sent with this patch"
+says "and says so" "$OUT" "no run of scope 'satellite-gate' was sent with this patch"
 bash "$VERDICT" sent "$PATCH_SHA" satellite-gate
-OUT=$(bash "$VERDICT" record "0000000000000000000000000000000000000000000000000000000000000000" 2>&1); ST=$?
+OUT=$(bash "$VERDICT" record "0000000000000000000000000000000000000000000000000000000000000000" satellite-gate 2>&1); ST=$?
 check "record refuses another run's patch sha" 2 "$ST"
 says "and says so" "$OUT" "is not this checkout's"
 [ -f "$VERDICT_FILE" ] && bad "a refused record wrote a verdict" || ok "a refused record writes no verdict"
-OUT=$(bash "$VERDICT" record "$PATCH_SHA" 2>&1); ST=$?
+OUT=$(bash "$VERDICT" record "$PATCH_SHA" satellite-gate 2>&1); ST=$?
 check "record accepts this checkout's sent patch" 0 "$ST"
-OUT=$(bash "$VERDICT" check 2>&1); ST=$?
+[ -z "$(git diff --cached --name-only)" ] && ok "record leaves the index's staged set as it was" \
+    || bad "record staged $(git diff --cached --name-only | tr '\n' ' ')"
+case "$(git status --porcelain -- src/extra.rs)" in
+    "?? "*) ok "an untracked file stays untracked" ;;
+    *) bad "record changed src/extra.rs's status to '$(git status --porcelain -- src/extra.rs)'" ;;
+esac
+OUT=$(bash "$VERDICT" check satellite-gate 2>&1); ST=$?
 check "the change is not covered while it is uncommitted" 1 "$ST"
 git add -A && git commit -qm "the change the cloud built"
-OUT=$(bash "$VERDICT" check 2>&1); ST=$?
+OUT=$(bash "$VERDICT" check satellite-gate 2>&1); ST=$?
 check "committing exactly that change is covered" 0 "$ST"
 says "and says so" "$OUT" "covers HEAD's tree"
-rm -f "$VERDICT_FILE" "$REPO/.git/satellite-remote-sent"
+sed -i.orig 's/^verdict=CLEAN$/verdict=FINDINGS/' "$VERDICT_FILE" && rm -f "$VERDICT_FILE.orig"
+OUT=$(bash "$VERDICT" check satellite-gate 2>&1); ST=$?
+check "a recorded verdict other than CLEAN covers nothing" 1 "$ST"
+says "and says so" "$OUT" "recorded verdict is 'FINDINGS', not CLEAN"
+rm -f "$VERDICT_FILE" "$REPO/.git/remote-verdict-sent"
 git reset -q --hard HEAD~1
 git update-ref -d refs/remotes/origin/main
 
@@ -261,20 +274,98 @@ git update-ref refs/remotes/origin/main HEAD
 printf '\n// a change the cloud built under extra\n' >> src/lib.rs
 PATCH_SHA=$(bash "$VERDICT" patch HEAD | sha256_of)
 bash "$VERDICT" sent "$PATCH_SHA" satellite-gate
-OUT=$(bash "$VERDICT" record "$PATCH_SHA" 2>&1); ST=$?
+OUT=$(bash "$VERDICT" record "$PATCH_SHA" satellite-gate 2>&1); ST=$?
 check "record outside the wrapper accepts the sent patch" 0 "$ST"
 FEAT=$(sed -n 's/^features=//p' "$VERDICT_FILE")
 [ "$FEAT" = "--features extra" ] && ok "it pins the wrapper's features" \
     || bad "it pins the wrapper's features — recorded '$FEAT'"
 git commit -qam "the change the cloud built under extra"
-OUT=$(SATELLITE_FEATURES="--features extra" bash "$VERDICT" check 2>&1); ST=$?
+OUT=$(SATELLITE_FEATURES="--features extra" bash "$VERDICT" check satellite-gate 2>&1); ST=$?
 check "the gate's own check, under the wrapper's features, is covered" 0 "$ST"
-OUT=$(SATELLITE_FEATURES="--all-features" bash "$VERDICT" check 2>&1); ST=$?
+OUT=$(SATELLITE_FEATURES="--all-features" bash "$VERDICT" check satellite-gate 2>&1); ST=$?
 check "an explicit SATELLITE_FEATURES still wins over the wrapper" 1 "$ST"
-rm -f "$VERDICT_FILE" "$REPO/.git/satellite-remote-sent"
+rm -f "$VERDICT_FILE" "$REPO/.git/remote-verdict-sent"
 git reset -q --hard HEAD~2
 cp "$TMP/wrapper.orig" scripts/ci/pre-push-validate.sh
 git update-ref -d refs/remotes/origin/main
+
+# 16. without a proof the gate refuses instead of compiling, on main and on a detached HEAD
+printf '\n/// Returns one.\n#[must_use]\npub const fn one() -> u32 {\n    return 1;\n}\n' >> src/lib.rs
+git commit -qam "a clippy warning nothing has proven"
+proofgate
+check "no proof on main refuses the push" 1 "$ST"
+says "and names the cloud remedy" "$OUT" "remote-verdict.sh record <PATCH_SHA> satellite-gate"
+says "and the branch-CI remedy" "$OUT" "push this commit to a feature/* or claude/* branch"
+printf '%s' "$OUT" | grep -qF "Tier 2: cargo clippy" && bad "the refusing gate compiled" || ok "the refusing gate compiles nothing"
+[ -f "$MARKER" ] && bad "a refused gate left a marker" || ok "a refused gate leaves no marker"
+printf 'garbage\ntree=%s\n' "$(git rev-parse 'HEAD^{tree}')" > "$VERDICT_FILE"
+proofgate
+check "a malformed cloud record proves nothing" 1 "$ST"
+says "and the refusal says why" "$OUT" "recorded verdict is '', not CLEAN"
+rm -f "$VERDICT_FILE"
+git checkout -q --detach
+proofgate
+check "a detached HEAD is never deferred" 1 "$ST"
+git checkout -q main
+
+# 17. on a feature/* or claude/* branch the gate defers, and the hook admits only those destinations
+push_hook() { # <destination ref>: the hook as git runs it for one ref
+    HOUT=$(printf 'refs/heads/x %s %s 0000000000000000000000000000000000000000\n' "$(git rev-parse HEAD)" "$1" | bash "$HOOK" 2>&1); HST=$?
+}
+git checkout -q -b claude/try
+proofgate
+check "a claude/* branch defers clippy and the tests" 0 "$ST"
+says "and says to whom" "$OUT" "deferred to claude/try's CI"
+printf '%s' "$OUT" | grep -qF "Tier 2: cargo clippy" && bad "the deferring gate compiled" || ok "the deferring gate compiles nothing"
+read -r _ _ M_PROOF < "$MARKER" 2>/dev/null || M_PROOF=""
+[ "$M_PROOF" = deferred ] && ok "the marker says deferred" || bad "the marker says '$M_PROOF', not deferred"
+push_hook refs/heads/claude/try
+check "pre-push admits a deferred marker for a claude/* destination" 0 "$HST"
+push_hook refs/heads/feature/land
+check "and for a feature/* destination" 0 "$HST"
+push_hook refs/heads/main
+check "pre-push refuses a deferred marker pushed to main" 1 "$HST"
+says "and says why" "$HOUT" "left clippy and the tests to branch CI"
+push_hook refs/tags/v1.0.0
+check "and pushed as a tag" 1 "$HST"
+hook
+check "and when run by hand, with no destination" 1 "$HST"
+git checkout -q main
+git branch -q -D claude/try
+
+# 18. green branch CI on a commit with HEAD's tree stands in, read through the shared proof
+mkdir -p "$TMP/ghbin"
+cat > "$TMP/ghbin/gh" <<'STUB'
+#!/bin/bash
+# a canned GitHub: the one push run of ci.yml for the branch tip, and its jobs
+[ -z "${STUB_DOWN:-}" ] || { echo "HTTP 502: Bad Gateway" >&2; exit 1; }
+case "$2" in
+    */actions/runs\?head_sha=*) printf '{"workflow_runs":[{"id":7,"event":"push","status":"completed","head_sha":"%s","path":".github/workflows/ci.yml","created_at":"2026-01-01T00:00:00Z","head_commit":{"tree_id":"%s"}}]}\n' "$STUB_SHA" "$STUB_TREE" ;;
+    */actions/runs/7/jobs*) printf '{"total_count":2,"jobs":[{"name":"clippy","status":"completed","conclusion":"%s","steps":[{"name":"Run clippy","status":"completed","conclusion":"%s"}]},{"name":"test","status":"completed","conclusion":"success","steps":[{"name":"Run tests","status":"completed","conclusion":"success"}]}]}\n' "$STUB_CLIPPY" "$STUB_CLIPPY" ;;
+    *) echo "unexpected endpoint $2" >&2; exit 1 ;;
+esac
+STUB
+chmod +x "$TMP/ghbin/gh"
+printf 'gate\tci.yml\tclippy\tRun clippy\ngate\tci.yml\ttest\tRun tests\n' > scripts/ci/branch-ci-proof.tiers
+git add scripts/ci/branch-ci-proof.tiers && git commit -qm "the repo names what its CI proves"
+git update-ref refs/remotes/origin/feature/done HEAD
+branchgate() { OUT=$(STUB_DOWN="${2:-}" PATH="$TMP/ghbin:$PATH" BRANCH_CI_PROOF_REPO=o/r STUB_SHA="$(git rev-parse HEAD)" STUB_TREE="$(git rev-parse 'HEAD^{tree}')" STUB_CLIPPY="$1" bash scripts/ci/pre-push-validate.sh 2>&1); ST=$?; }
+branchgate success
+check "green branch CI on HEAD's tree stands in for the compile" 0 "$ST"
+says "and says so" "$OUT" "Tiers 2-3: covered by branch CI"
+read -r _ _ M_PROOF < "$MARKER" 2>/dev/null || M_PROOF=""
+[ -z "$M_PROOF" ] && ok "a proven marker is not deferred" || bad "a proven marker says '$M_PROOF'"
+push_hook refs/heads/main
+check "pre-push admits that marker for main" 0 "$HST"
+branchgate failure
+check "red branch CI proves nothing, so main refuses" 1 "$ST"
+says "and the refusal carries the proof's reason" "$OUT" "concluded failure"
+branchgate success down
+check "a GitHub API error proves nothing, so main refuses" 1 "$ST"
+says "and the refusal names the error" "$OUT" "GitHub API error"
+printf '%s' "$OUT" | grep -qF "Tier 2: cargo clippy" && bad "the API error led to a compile" || ok "an API error compiles nothing"
+git update-ref -d refs/remotes/origin/feature/done
+git reset -q --hard HEAD~2
 
 echo ""
 echo "$PASS passed, $FAIL failed"

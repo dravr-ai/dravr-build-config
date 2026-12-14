@@ -27,10 +27,12 @@ fi
 # A terminal on stdin means the hook was run by hand, with no refs to read.
 PUSH_TIPS=()
 REMOTE_HAS=()
+PUSH_DESTS=()
 if [ ! -t 0 ]; then
-    while read -r _ LOCAL_SHA _ REMOTE_SHA; do
+    while read -r _ LOCAL_SHA REMOTE_REF REMOTE_SHA; do
         # An all-zero local sha is a deletion: it publishes no commit.
         case "$LOCAL_SHA" in *[!0]*) ;; *) continue ;; esac
+        PUSH_DESTS+=("$REMOTE_REF")
         # Tags of trees or blobs carry no commit to judge.
         TIP=$(git rev-parse -q --verify "$LOCAL_SHA^{commit}" 2>/dev/null) || continue
         PUSH_TIPS+=("$TIP")
@@ -41,6 +43,17 @@ if [ ! -t 0 ]; then
         esac
     done
 fi
+
+# True when this push publishes something and every ref it writes is a feature/* or claude/*
+# branch: the refs whose CI runs clippy and the tests on the push itself. A hand run with no
+# refs on stdin, a tag, main, or any other branch is false.
+pushes_only_ci_branches() {
+    [ "${#PUSH_DESTS[@]}" -gt 0 ] || return 1
+    local dest
+    for dest in "${PUSH_DESTS[@]}"; do
+        case "$dest" in refs/heads/feature/*|refs/heads/claude/*) ;; *) return 1 ;; esac
+    done
+}
 
 if [ "${#PUSH_TIPS[@]}" -gt 0 ]; then
     # Everything after --not is excluded: commits any remote-tracking ref reaches,
@@ -197,7 +210,7 @@ if [ -f "$VALIDATE_SCRIPT" ]; then
         exit 1
     fi
 
-    read -r MARKER_TIME MARKER_COMMIT < "$MARKER_FILE"
+    read -r MARKER_TIME MARKER_COMMIT MARKER_PROOF < "$MARKER_FILE"
     CURRENT_COMMIT=$(git rev-parse HEAD)
     CURRENT_TIME=$(date +%s)
 
@@ -212,6 +225,18 @@ if [ -f "$VALIDATE_SCRIPT" ]; then
         exit 1
     fi
 
+    # The gate validated HEAD, so the marker covers a push of HEAD only: `git push origin
+    # <other>:main` would otherwise publish a commit no gate ran on.
+    for tip in "${PUSH_TIPS[@]}"; do
+        if [ "$tip" != "$MARKER_COMMIT" ]; then
+            echo ""
+            echo "BLOCKED: this push publishes ${tip:0:12}, but the marker covers ${MARKER_COMMIT:0:12} (HEAD) only."
+            echo "  Check out the commit you push, then re-run: ./scripts/ci/pre-push-validate.sh"
+            echo ""
+            exit 1
+        fi
+    done
+
     ELAPSED=$(( CURRENT_TIME - MARKER_TIME ))
     TTL_SECONDS=$(( VALIDATION_TTL_MINUTES * 60 ))
 
@@ -225,7 +250,29 @@ if [ -f "$VALIDATE_SCRIPT" ]; then
         exit 1
     fi
 
-    echo "Validation marker OK (${ELAPSED}s old, commit ${CURRENT_COMMIT:0:12})"
+    # A deferred marker means clippy and the tests were left to the branch's CI: nothing proved
+    # them for this tree, so it can carry a push only to branches whose CI runs them.
+    # A word the gate never writes proves nothing either, so it carries no push at all.
+    case "${MARKER_PROOF:-}" in
+        ""|deferred) ;;
+        *)
+            echo ""
+            echo "BLOCKED: the validation marker ends in '$MARKER_PROOF', a word no gate writes."
+            echo "Re-run: ./scripts/ci/pre-push-validate.sh"
+            echo ""
+            exit 1 ;;
+    esac
+    if [ "${MARKER_PROOF:-}" = deferred ] && ! pushes_only_ci_branches; then
+        echo ""
+        echo "BLOCKED: the validation marker left clippy and the tests to branch CI, and this push"
+        echo "  writes ${PUSH_DESTS[*]:-no branch ref}, not only feature/* or claude/* branches."
+        echo "  Land the tree once its branch CI is green (re-run the gate: it finds that proof),"
+        echo "  or record a cloud CLEAN: .build/validation/remote-verdict.sh record <PATCH_SHA> satellite-gate"
+        echo ""
+        exit 1
+    fi
+
+    echo "Validation marker OK (${ELAPSED}s old, commit ${CURRENT_COMMIT:0:12}${MARKER_PROOF:+, ${MARKER_PROOF}})"
     echo ""
     echo "REMINDER: Monitor CI after pushing. The Agent does NOT consider work"
     echo "complete until CI on the pushed commit is green. See AGENTS.md →"
@@ -324,6 +371,25 @@ if [ "$CARGO_MAJOR" -lt 1 ] || { [ "$CARGO_MAJOR" -eq 1 ] && [ "$CARGO_MINOR" -l
     exit 1
 fi
 export CARGO_BUILD_WARNINGS=deny
+
+# Clippy compiles, and Rust compiles never run on the Mac (ChefFamille, 2026-12-11). A push whose
+# every destination is a feature/* or claude/* branch leaves it to that branch's CI. Anything else
+# needs a proof this inline gate cannot read: a repo gets cloud and branch-CI proofs by adopting
+# validation/satellite-pre-push-validate.sh through a scripts/ci/pre-push-validate.sh wrapper.
+if pushes_only_ci_branches; then
+    echo "Pre-push: clippy deferred to the CI of ${PUSH_DESTS[*]} (every destination is a feature/* or claude/* branch)"
+    exit 0
+fi
+if [ "${REMOTE_TRIGGER_LOCAL:-}" != 1 ]; then
+    echo ""
+    echo "BLOCKED: clippy would compile here, and this repo's inline gate has no proof to read."
+    echo "  Push to a feature/* or claude/* branch and let its CI run clippy, or give the repo a"
+    echo "  scripts/ci/pre-push-validate.sh wrapper around .build/validation/satellite-pre-push-validate.sh"
+    echo "  (it accepts a cloud CLEAN or green branch CI on the exact tree)."
+    echo "  Only when ChefFamille asked for a local compile: REMOTE_TRIGGER_LOCAL=1 git push ..."
+    echo ""
+    exit 1
+fi
 
 if [ "$IS_WORKSPACE" = true ]; then
     # Workspace: scope clippy to crates whose files changed (fast local gate).
