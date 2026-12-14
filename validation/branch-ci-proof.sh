@@ -223,10 +223,13 @@ judge_run() {
     shift 2
     # Every covering job is judged for a veto before any is judged for proof: a run that
     # proves nothing at its first requirement still refuses the proof with a failed later job.
+    # A job GitHub never started (no runner, no step: a private repo out of Actions minutes)
+    # ran nothing, so it can veto nothing; it still proves nothing below.
     for req in "$@"; do
         job="${req%%|*}"
         state="$(jq -r --arg job "$job" '
             [.jobs[]? | select(.name == $job and .status == "completed")
+             | select((.runner_id == 0 and ((.steps // []) | length) == 0) | not)
              | select(.conclusion == "failure" or .conclusion == "timed_out") | .conclusion]
             | .[0] // ""' <<<"$jobs_json")" || state=""
         if [ -n "$state" ]; then

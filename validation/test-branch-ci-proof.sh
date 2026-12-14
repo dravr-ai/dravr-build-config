@@ -306,6 +306,19 @@ jobs 116 "$CLIPPY=success|$LINT=success"
 check "$dir" check 1e
 expect "a dispatch run of HEAD's tree proves the tier" 0 "proven by branch CI"
 
+echo "  case 6e: a job GitHub never started (no minutes) vetoes nothing"
+reset_fixtures
+runs "$SHA" "117:completed:$TREE:push" "118:completed:$TREE:workflow_dispatch"
+printf '{"total_count":2,"jobs":[{"name":"%s","status":"completed","conclusion":"failure","runner_id":0,"steps":[]},{"name":"%s","status":"completed","conclusion":"failure","runner_id":0,"steps":[]}]}\n' \
+  "${CLIPPY%%|*}" "${LINT%%|*}" >"$FIX/jobs-117.json"
+jobs 118 "$CLIPPY=success|$LINT=success"
+check "$dir" check 1e
+expect "an unstarted push run beside a green dispatch run leaves the proof" 0 "proven by branch CI"
+printf '{"total_count":1,"jobs":[{"name":"%s","status":"completed","conclusion":"failure","runner_id":7,"steps":[{"name":"Set up job","conclusion":"success"}]}]}\n' \
+  "${CLIPPY%%|*}" >"$FIX/jobs-117.json"
+check "$dir" check 1e
+expect "a job that ran and failed still vetoes" 1 "concluded failure"
+
 echo "  case 7: the API answers an error"
 reset_fixtures
 echo "runs-$SHA" >"$FIX/fail"
