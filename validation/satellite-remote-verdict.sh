@@ -21,7 +21,8 @@
 #                                                     --cmd run) is not noted
 #   satellite-remote-verdict.sh record <patch-sha>    after VERDICT: CLEAN; refuses a patch sha that is
 #                                                     not this checkout's, or one never sent; pins
-#                                                     the tree and SATELLITE_FEATURES
+#                                                     the tree and SATELLITE_FEATURES (read from
+#                                                     scripts/ci/pre-push-validate.sh when unset)
 #   satellite-remote-verdict.sh check                 exit 0 when a CLEAN covers HEAD's tree
 #
 # The record lives in the per-worktree git dir as <git-dir>/satellite-remote-verdict, the sent
@@ -32,14 +33,27 @@
 set -euo pipefail
 
 SCOPE="satellite-gate"
-# The cargo features the gate builds with, as satellite-pre-push-validate.sh reads them: the same
-# tree under other features is not what the cloud built.
-FEATURES="${SATELLITE_FEATURES:---all-features}"
 
 die() { echo "satellite-remote-verdict: $*" >&2; exit 2; }
 
 ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || die "not inside a git checkout"
 cd "$ROOT"
+
+# The cargo features the gate builds with, as satellite-pre-push-validate.sh reads them: the same
+# tree under other features is not what the cloud built. The repo's gate wrapper sets them, so a
+# record or check typed by hand, outside the wrapper, takes them from the wrapper's assignment:
+# otherwise it pins --all-features and the gate, under the repo's own features, never matches.
+wrapper_features() {
+    local wrapper=scripts/ci/pre-push-validate.sh
+    [ -f "$wrapper" ] || return 0
+    sed -n 's/^[[:space:]]*SATELLITE_FEATURES="\([^"]*\)".*/\1/p' "$wrapper" | head -1
+}
+if [ -n "${SATELLITE_FEATURES+set}" ]; then
+    FEATURES="${SATELLITE_FEATURES:---all-features}"
+else
+    FEATURES=$(wrapper_features)
+    FEATURES="${FEATURES:---all-features}"
+fi
 GIT_DIR_ABS=$(git rev-parse --absolute-git-dir)
 RECORD="$GIT_DIR_ABS/satellite-remote-verdict"
 SENT="$GIT_DIR_ABS/satellite-remote-sent"

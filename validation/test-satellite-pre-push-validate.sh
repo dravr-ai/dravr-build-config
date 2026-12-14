@@ -245,6 +245,33 @@ rm -f "$VERDICT_FILE" "$REPO/.git/satellite-remote-sent"
 git reset -q --hard HEAD~1
 git update-ref -d refs/remotes/origin/main
 
+# 15. a record typed outside the wrapper pins the wrapper's features, so the gate matches it
+cp scripts/ci/pre-push-validate.sh "$TMP/wrapper.orig"
+cat > scripts/ci/pre-push-validate.sh <<EOF
+#!/bin/bash
+cd "\$(git rev-parse --show-toplevel)" || exit 1
+SATELLITE_FEATURES="--features extra" exec bash "$GATE" "\$@"
+EOF
+git commit -qam "the wrapper sets its features"
+git update-ref refs/remotes/origin/main HEAD
+printf '\n// a change the cloud built under extra\n' >> src/lib.rs
+PATCH_SHA=$(bash "$VERDICT" patch HEAD | sha256_of)
+bash "$VERDICT" sent "$PATCH_SHA" satellite-gate
+OUT=$(bash "$VERDICT" record "$PATCH_SHA" 2>&1); ST=$?
+check "record outside the wrapper accepts the sent patch" 0 "$ST"
+FEAT=$(sed -n 's/^features=//p' "$VERDICT_FILE")
+[ "$FEAT" = "--features extra" ] && ok "it pins the wrapper's features" \
+    || bad "it pins the wrapper's features — recorded '$FEAT'"
+git commit -qam "the change the cloud built under extra"
+OUT=$(SATELLITE_FEATURES="--features extra" bash "$VERDICT" check 2>&1); ST=$?
+check "the gate's own check, under the wrapper's features, is covered" 0 "$ST"
+OUT=$(SATELLITE_FEATURES="--all-features" bash "$VERDICT" check 2>&1); ST=$?
+check "an explicit SATELLITE_FEATURES still wins over the wrapper" 1 "$ST"
+rm -f "$VERDICT_FILE" "$REPO/.git/satellite-remote-sent"
+git reset -q --hard HEAD~2
+cp "$TMP/wrapper.orig" scripts/ci/pre-push-validate.sh
+git update-ref -d refs/remotes/origin/main
+
 echo ""
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
