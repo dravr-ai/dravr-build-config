@@ -192,7 +192,8 @@ the remedies:
 2. **Green branch CI on a commit with HEAD's tree**, read by `validation/branch-ci-proof.sh check
    gate` against the repo's `scripts/ci/branch-ci-proof.tiers`: one tab-separated
    `gate <workflow file> <job> <step>` row per job and step that runs clippy or the tests. Only a
-   completed push run whose every named job and step succeeded counts, and any API failure proves
+   completed push or `workflow_dispatch` run (private-ci.sh's) whose every named job and step succeeded
+   counts, and any API failure proves
    nothing. A repo without the file has no branch-CI proof. `validation/branch-ci-proof-table.sh` checks the
    table against the repo's workflow files, both ways; a repo that keeps a table runs it in its CI.
 3. **`REMOTE_TRIGGER_LOCAL=1`** compiles both tiers here, only when ChefFamille asked for it.

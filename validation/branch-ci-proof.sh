@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Copyright (c) 2026 dravr.ai
 # ABOUTME: The one definition of when branch CI already proved a pre-push tier on HEAD's exact git tree
-# ABOUTME: check <tier> exits 0 only when a commit with HEAD's tree passed the covering CI job and step on a push run
+# ABOUTME: check <tier> exits 0 only when a commit with HEAD's tree passed the covering CI job and step on a push or dispatch run
 #
 # Usage:
 #   branch-ci-proof.sh check <tier>            exit 0 when branch CI proved <tier> on HEAD's tree
@@ -25,8 +25,10 @@
 #     never the working state). Candidates are found locally: the tip of every
 #     refs/remotes/origin/* ref with that tree, plus the shas BRANCH_CI_PROOF_SHA names
 #     (space-separated), each checked against HEAD's tree here before GitHub is asked anything;
-#   - a push run of the tier's workflow file for that sha, completed, whose head commit's tree
-#     is HEAD's tree (read back from the API too);
+#   - a push or workflow_dispatch run of the tier's workflow file for that sha, completed,
+#     whose head commit's tree is HEAD's tree (read back from the API too). Both build the
+#     commit itself; a private repo whose Actions minutes are out runs CI only by dispatch
+#     (private-ci.sh). A pull_request run tests a merge commit, so it never counts;
 #   - in that run, every job the tier names concluded success, and every step the tier names
 #     inside it concluded success. The step is what proves the work: clippy's job concludes
 #     success having linted nothing on a push no Rust input touched, and on main it skips its
@@ -291,15 +293,15 @@ cmd_check() {
     # not read could hold a failed covering job. reason: why the last run read proved nothing.
     local reason="" proof="" veto="" failed=""
     while read -r sha ref; do
-        if ! runs_json="$(api "repos/${REPO}/actions/runs?head_sha=${sha}&event=push&per_page=100" "runs-$sha")"; then
+        if ! runs_json="$(api "repos/${REPO}/actions/runs?head_sha=${sha}&per_page=100" "runs-$sha")"; then
             failed="$runs_json"
             break
         fi
-        # The query's own filters are checked again: a parameter the API ignored must not
-        # let a pull_request run (which tests a merge commit's tree) or another sha in.
+        # The query's own filter is checked again, and the event here: a pull_request run (which
+        # tests a merge commit's tree) or another sha must never get in.
         if ! run_lines="$(jq -r --arg sha "$sha" --arg wf ".github/workflows/$workflow" '
                 [.workflow_runs[]?
-                 | select(.event == "push" and .head_sha == $sha)
+                 | select((.event == "push" or .event == "workflow_dispatch") and .head_sha == $sha)
                  | select(((.path // "") | split("@")[0]) == $wf)]
                 | sort_by(.created_at) | reverse | .[]
                 | "\(.id) \(.status) \(.head_commit.tree_id // "none")"' <<<"$runs_json")"; then
@@ -307,7 +309,7 @@ cmd_check() {
             break
         fi
         if [ -z "$run_lines" ]; then
-            reason="${reason:-$workflow has no push run for ${sha:0:12} ($ref)}"
+            reason="${reason:-$workflow has no push or dispatch run for ${sha:0:12} ($ref)}"
             continue
         fi
         while read -r id status tree; do

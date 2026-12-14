@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ABOUTME: Fixture test for branch-ci-proof.sh — a stub gh (or curl) on PATH serves canned answers,
-# ABOUTME: and each case asserts a tier is proven only by a completed push run of HEAD's tree whose covering steps passed
+# ABOUTME: and each case asserts a tier is proven only by a completed push or dispatch run of HEAD's tree whose covering steps passed
 #
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Copyright (c) 2026 dravr.ai
@@ -290,14 +290,21 @@ echo "  case 6b: the candidate has no run of the tier's workflow"
 reset_fixtures
 runs "$SHA" "114:completed:$TREE:push:frontend-tests.yml"
 check "$dir" check 1e
-expect "a run of another workflow proves nothing" 1 "ci-backend.yml has no push run for ${SHA:0:12}"
+expect "a run of another workflow proves nothing" 1 "ci-backend.yml has no push or dispatch run for ${SHA:0:12}"
 
 echo "  case 6c: a pull_request run is never a proof"
 reset_fixtures
 runs "$SHA" "115:completed:$TREE:pull_request"
 jobs 115 "$CLIPPY=success|$LINT=success"
 check "$dir" check 1e
-expect "a pull_request run (a merge commit's tree) is ignored" 1 "ci-backend.yml has no push run"
+expect "a pull_request run (a merge commit's tree) is ignored" 1 "ci-backend.yml has no push or dispatch run"
+
+echo "  case 6d: a workflow_dispatch run of the commit is a proof (private-ci.sh runs CI that way)"
+reset_fixtures
+runs "$SHA" "116:completed:$TREE:workflow_dispatch"
+jobs 116 "$CLIPPY=success|$LINT=success"
+check "$dir" check 1e
+expect "a dispatch run of HEAD's tree proves the tier" 0 "proven by branch CI"
 
 echo "  case 7: the API answers an error"
 reset_fixtures
