@@ -54,23 +54,27 @@ The script prints the exact commands for this repo. Use the first available meth
 
 Wait until every lane is terminal and green. A cancelled run is not a verdict, and neither is
 a lane that did not run: some repos run a reduced suite for some ref names (dravr-platform
-runs the full PostgreSQL suite on `feature/*` and `claude/*`, and on a `fix/*` push only when
-it reaches the server's crates). Where a repo publishes one, read the single per-commit
-verdict instead of the lanes: dravr-platform's is `scripts/ci/ci-verdict.sh <sha>`.
+runs its PostgreSQL lanes on `feature/*` and `claude/*` scoped to what the diff reaches, and on a
+`fix/*` push only when it reaches the server's crates). Where a repo publishes one, read the single
+per-commit verdict instead of the lanes: dravr-platform's is `scripts/ci/ci-verdict.sh <sha>`.
 
 ### Step 3: If CI fails
 Fix the cause locally, validate the crate you touched, commit, and push again:
 ```bash
-CARGO_BUILD_WARNINGS=deny cargo clippy -p <crate> --all-targets --all-features   # the crate you changed
-cargo test -p <crate> --test <file> <name>                                     # the test that failed
+# clippy and the failed test, the way the repo runs them (below)
 git add <the files you changed>
 git commit
 ./.claude/skills/finish-worktree/finish-worktree.sh                              # gate + push again
 ```
-Do not run the full-workspace clippy locally as a gate; CI does that on every push. Repeat
-until every lane is green.
+Where the repo has a `remote-trigger` skill (dravr-platform), clippy goes through it and so does any
+test its policy sends to the cloud. Elsewhere run `cargo clippy -p <crate> --all-targets
+--all-features` with `CARGO_BUILD_WARNINGS=deny`, then the test that failed. The full-workspace
+clippy is CI's, on every push. Repeat until every lane is green.
 
 ### Step 4: Squash merge and cleanup (from the main worktree, on `main`)
+Where the repo has a `review-standards` skill, run it over `origin/main...HEAD` on the branch first,
+and push its fixes through Steps 1 to 3.
+
 ```bash
 cd /path/to/main/worktree
 ./.claude/skills/finish-worktree/merge-and-cleanup.sh -m "<subject>
@@ -107,8 +111,9 @@ A squash that moves `.build` is validated on the new `.build`: the script runs
 `git submodule update --init --recursive` before the gate, because a merge never moves a
 submodule checkout.
 
-The commit message is yours alone: no trailers, no attribution. The commit-msg hook
-enforces a subject of at most 72 characters followed by a blank line.
+No AI attribution in the commit message. Add the trailers the repo's own instructions require
+(dravr-platform: `Reviewed-Standards` and `Merge-Risk`). The commit-msg hook enforces a subject of
+at most 72 characters followed by a blank line.
 
 Cleanup: `submodule deinit` then `git worktree remove --force` (a worktree from
 `create-worktree` carries the `.build` submodule), `git branch -D` (a squash is not seen
