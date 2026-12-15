@@ -28,6 +28,9 @@ export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$TMP/gitconfig"
 printf '[init]\n\tdefaultBranch = main\n[commit]\n\tgpgsign = false\n[user]\n\tname = Ada Human\n\temail = ada@example.com\n' > "$GIT_CONFIG_GLOBAL"
 export CARGO_TARGET_DIR="$TMP/target" CARGO_INCREMENTAL=0
 unset SATELLITE_FEATURES PROJECT_ROOT
+# The gate compiles in a cloud session and reads no proof there, so the suite starts outside one
+# wherever it runs; the cloud cases set these themselves.
+unset CLAUDE_CODE_REMOTE CLAUDE_CODE_REMOTE_SESSION_ID
 
 # --- a satellite-shaped crate: pinned toolchain, one feature, three tests ---
 REPO="$TMP/sat"
@@ -194,6 +197,9 @@ check "a cloud CLEAN for HEAD's tree skips the compile tiers" 0 "$ST"
 says "and says so" "$OUT" "Tiers 2-3: covered by the cloud"
 hook
 check "pre-push admits the marker it then writes" 0 "$HST"
+OUT=$(CLAUDE_CODE_REMOTE_SESSION_ID=cse_fixture bash scripts/ci/pre-push-validate.sh 2>&1); ST=$?
+check "a cloud session compiles even where a record covers HEAD's tree" 1 "$ST"
+says "and clippy refuses the warning" "$OUT" "BLOCKED: clippy failed."
 
 # 13. the record covers that tree only: an edit, another scope or another tree compiles again
 printf '\n// an edit after the run\n' >> src/lib.rs
@@ -357,6 +363,9 @@ read -r _ _ M_PROOF < "$MARKER" 2>/dev/null || M_PROOF=""
 [ -z "$M_PROOF" ] && ok "a proven marker is not deferred" || bad "a proven marker says '$M_PROOF'"
 push_hook refs/heads/main
 check "pre-push admits that marker for main" 0 "$HST"
+CLAUDE_CODE_REMOTE=true branchgate success
+check "a cloud session compiles even where branch CI is green on HEAD's tree" 1 "$ST"
+says "and clippy refuses the warning that CI is said to have passed" "$OUT" "BLOCKED: clippy failed."
 branchgate failure
 check "red branch CI proves nothing, so main refuses" 1 "$ST"
 says "and the refusal carries the proof's reason" "$OUT" "concluded failure"
@@ -366,6 +375,39 @@ says "and the refusal names the error" "$OUT" "GitHub API error"
 printf '%s' "$OUT" | grep -qF "Tier 2: cargo clippy" && bad "the API error led to a compile" || ok "an API error compiles nothing"
 git update-ref -d refs/remotes/origin/feature/done
 git reset -q --hard HEAD~2
+
+# 19. a cloud session, named by either variable, compiles with no proof: on a detached HEAD, and on
+# a feature/* branch ahead of the deferral, so its verdict never comes from a tier that did not run
+cloudgate() { OUT=$(env "$1" bash scripts/ci/pre-push-validate.sh 2>&1); ST=$?; }
+full_marker() { # <desc>: the marker names HEAD and carries no third word
+    local sha="" proof=""
+    read -r _ sha proof < "$MARKER" 2>/dev/null || true
+    [ "$sha" = "$(git rev-parse HEAD)" ] && [ -z "$proof" ] && ok "$1" || bad "$1 (marker: '$sha' '$proof')"
+}
+git checkout -q --detach
+cloudgate CLAUDE_CODE_REMOTE=true
+check "a cloud session on a detached HEAD passes a clean crate" 0 "$ST"
+says "having run clippy" "$OUT" "Clippy OK"
+says "and the tests" "$OUT" "Tests OK: 3 passed"
+full_marker "its marker names HEAD and is not deferred"
+git checkout -q -b feature/cloud
+cloudgate CLAUDE_CODE_REMOTE_SESSION_ID=cse_fixture
+check "a cloud session on a feature/* branch passes a clean crate" 0 "$ST"
+says "having run clippy" "$OUT" "Clippy OK"
+says "and the tests" "$OUT" "Tests OK: 3 passed"
+full_marker "its marker names HEAD and is not deferred"
+# The change under test is uncommitted there, as a cloud run applies it.
+sed -i.orig 's/add(2, 3), 5/add(2, 3), 6/' tests/add_test.rs && rm -f tests/add_test.rs.orig
+cloudgate CLAUDE_CODE_REMOTE=true
+check "a cloud session on a feature/* branch refuses a failing test" 1 "$ST"
+says "names the test tier" "$OUT" "BLOCKED: tests failed."
+[ -f "$MARKER" ] && bad "a failing cloud session left a marker" || ok "a failing cloud session leaves no marker"
+reset
+cloudgate CLAUDE_CODE_REMOTE=false
+check "CLAUDE_CODE_REMOTE=false is no cloud session, so the branch defers" 0 "$ST"
+says "and says to whom" "$OUT" "deferred to feature/cloud's CI"
+git checkout -q main
+git branch -q -D feature/cloud
 
 echo ""
 echo "$PASS passed, $FAIL failed"

@@ -175,7 +175,12 @@ only when its `.build` pointer moves to a commit that has it.
 marker is deleted first, so only a run that passed every tier leaves one.
 
 Rust compiles never run on the Mac (ChefFamille, 2026-12-11), so Tiers 2 and 3 do not compile by
-default. The first of these that holds stands in for them, and with none the gate refuses and names
+default. A cloud session (`CLAUDE_CODE_REMOTE=true`, or `CLAUDE_CODE_REMOTE_SESSION_ID` set) is where
+they do: the gate compiles and tests there, on any branch or a detached HEAD, before it reads a proof
+or defers. Its verdict is the one recorded as `satellite-gate`, and the change under test is applied
+uncommitted on top of HEAD, whose tree is all a branch-CI proof judges.
+
+Everywhere else the first of these that holds settles them, and with none the gate refuses and names
 the remedies:
 
 1. **A cloud CLEAN of this whole gate on exactly HEAD's tree**, recorded with
@@ -184,7 +189,8 @@ the remedies:
      what was sent with it. A satellite's `.claude/remote-trigger.json` names both as
      `patch_command`/`sent_command` with `default_label: satellite-gate`, so the platform's
      remote-trigger skill builds the run.
-   - The cloud applies the patch and runs `scripts/ci/pre-push-validate.sh`.
+   - The cloud applies the patch and runs `scripts/ci/pre-push-validate.sh`, which needs no
+     variable added to compile there.
    - On `VERDICT: CLEAN`, `record <sha> satellite-gate` pins it to the tree that was built, with
      the scope and the cargo features. It refuses a sha that is not this checkout's patch, a
      scope never sent with it, so a narrower `--cmd` run is never recorded as the gate, and a base
@@ -212,7 +218,7 @@ the remedies:
 
 The inline gate (a Rust repo with no wrapper) follows the same rule without the proofs: a push to
 `feature/*` or `claude/*` branches leaves clippy to their CI, anything else is refused unless
-`REMOTE_TRIGGER_LOCAL=1`. A repo gets the proofs by adopting the wrapper.
+`REMOTE_TRIGGER_LOCAL=1`, in a cloud session too. A repo gets the proofs by adopting the wrapper.
 
 `validation/test-satellite-pre-push-validate.sh` makes every tier fire on a throwaway crate, every
 proof stand in or refuse, and the hook admit each marker only where it may;

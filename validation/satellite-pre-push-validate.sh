@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Copyright (c) 2026 dravr.ai
 # ABOUTME: The pre-push gate every dravr-* satellite runs through its scripts/ci/pre-push-validate.sh
-# ABOUTME: Architectural validation and fmt, then clippy and the tests proven by the cloud or branch CI (never compiled by default), then the marker
+# ABOUTME: Architectural validation and fmt, then clippy and the tests (compiled in a cloud session, elsewhere proven by the cloud or branch CI), then the marker
 #
 # A satellite's scripts/ci/pre-push-validate.sh is a thin wrapper: it cds to its
 # repo root, sets SATELLITE_FEATURES and execs this script. hooks/pre-push sees that
@@ -72,24 +72,14 @@ fi
 echo "Format OK"
 echo ""
 
-# Tiers 2 and 3 compile, and Rust compiles never run on the Mac (ChefFamille, 2026-12-11). The
-# first of these that holds stands in for them; with none, the gate refuses rather than compile:
-#   1. a cloud run of this whole gate on exactly HEAD's tree, recorded by remote-verdict.sh;
-#   2. green branch CI on a commit with HEAD's tree, per scripts/ci/branch-ci-proof.tiers;
-#   3. REMOTE_TRIGGER_LOCAL=1, only when ChefFamille asked for a local compile;
-#   4. HEAD on a feature/* or claude/* branch: that branch's CI runs both tiers on this push. The
-#      marker says "deferred", and hooks/pre-push admits it only for pushes whose every
-#      destination is a feature/* or claude/* branch, so it can never carry a push to main.
-DEFERRED=""
-if COVERED=$(bash "$SCRIPT_DIR/remote-verdict.sh" check satellite-gate 2>&1); then
-    echo "--- Tiers 2-3: covered by the cloud ---"
-    echo "$COVERED"
-    echo ""
-elif PROVEN=$(bash "$SCRIPT_DIR/branch-ci-proof.sh" check gate 2>&1); then
-    echo "--- Tiers 2-3: covered by branch CI ---"
-    echo "$PROVEN"
-    echo ""
-elif [ "${REMOTE_TRIGGER_LOCAL:-}" = 1 ]; then
+# A Claude Code on the web session, named by either variable it sets.
+in_cloud_session() {
+    [ "${CLAUDE_CODE_REMOTE:-}" = true ] || [ -n "${CLAUDE_CODE_REMOTE_SESSION_ID:-}" ]
+}
+
+# Tiers 2 and 3, compiled here. Call it as a plain command, never in a condition: there bash
+# suspends set -e for the whole body.
+compile_tiers() {
     echo "--- Tier 2: cargo clippy --workspace --all-targets ${FEATURE_ARGS[*]} ---"
     if ! cargo clippy --workspace --all-targets "${FEATURE_ARGS[@]}" --quiet; then
         fail "clippy failed."
@@ -113,6 +103,35 @@ elif [ "${REMOTE_TRIGGER_LOCAL:-}" = 1 ]; then
     fi
     echo "Tests OK: $PASSED passed"
     echo ""
+}
+
+# Tiers 2 and 3 compile, and Rust compiles never run on the Mac (ChefFamille, 2026-12-11). The
+# first of these that holds settles them; with none, the gate refuses rather than compile:
+#   1. a cloud session (CLAUDE_CODE_REMOTE=true, or CLAUDE_CODE_REMOTE_SESSION_ID set) compiles
+#      both here, on any branch or a detached HEAD, and reads no proof. Its verdict is what
+#      remote-verdict.sh records as satellite-gate, so it has to come from a compile of the
+#      working tree: the change under test is applied there uncommitted, on top of HEAD, while
+#      branch-ci-proof.sh judges HEAD's committed tree, so green CI on the base would pass a
+#      change nothing built;
+#   2. a cloud run of this whole gate on exactly HEAD's tree, recorded by remote-verdict.sh;
+#   3. green branch CI on a commit with HEAD's tree, per scripts/ci/branch-ci-proof.tiers;
+#   4. REMOTE_TRIGGER_LOCAL=1, only when ChefFamille asked for a local compile;
+#   5. HEAD on a feature/* or claude/* branch: that branch's CI runs both tiers on this push. The
+#      marker says "deferred", and hooks/pre-push admits it only for pushes whose every
+#      destination is a feature/* or claude/* branch, so it can never carry a push to main.
+DEFERRED=""
+if in_cloud_session; then
+    compile_tiers
+elif COVERED=$(bash "$SCRIPT_DIR/remote-verdict.sh" check satellite-gate 2>&1); then
+    echo "--- Tiers 2-3: covered by the cloud ---"
+    echo "$COVERED"
+    echo ""
+elif PROVEN=$(bash "$SCRIPT_DIR/branch-ci-proof.sh" check gate 2>&1); then
+    echo "--- Tiers 2-3: covered by branch CI ---"
+    echo "$PROVEN"
+    echo ""
+elif [ "${REMOTE_TRIGGER_LOCAL:-}" = 1 ]; then
+    compile_tiers
 else
     BRANCH=$(git symbolic-ref --short -q HEAD || true)
     case "$BRANCH" in
