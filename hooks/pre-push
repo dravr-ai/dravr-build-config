@@ -267,7 +267,8 @@ if [ -f "$VALIDATE_SCRIPT" ]; then
         echo "BLOCKED: the validation marker left clippy and the tests to branch CI, and this push"
         echo "  writes ${PUSH_DESTS[*]:-no branch ref}, not only feature/* or claude/* branches."
         echo "  Land the tree once its branch CI is green (re-run the gate: it finds that proof),"
-        echo "  or record a cloud CLEAN: .build/validation/remote-verdict.sh record <PATCH_SHA> satellite-gate"
+        echo "  or record a cloud CLEAN: .build/validation/remote-verdict.sh record <PATCH_SHA> <SCOPE>"
+        echo "  (the scope this repo's gate checks: compile-gate in dravr-platform, satellite-gate elsewhere)."
         echo ""
         exit 1
     fi
