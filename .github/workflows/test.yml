@@ -59,9 +59,11 @@ jobs:
       - name: Install ripgrep
         run: sudo apt-get install -y ripgrep
       - name: shellcheck the gate, its proofs and their tests
-        run: shellcheck -x -S warning validation/satellite-pre-push-validate.sh validation/remote-verdict.sh validation/branch-ci-proof.sh validation/branch-ci-proof-table.sh validation/test-satellite-pre-push-validate.sh validation/test-branch-ci-proof.sh
+        run: shellcheck -x -S warning validation/satellite-pre-push-validate.sh validation/remote-verdict.sh validation/branch-ci-proof.sh validation/branch-ci-proof-table.sh validation/test-satellite-pre-push-validate.sh validation/test-branch-ci-proof.sh validation/test-remote-verdict.sh
       - name: branch-CI proof
         run: bash validation/test-branch-ci-proof.sh
+      - name: cloud verdict, follow main
+        run: bash validation/test-remote-verdict.sh
       - name: satellite pre-push gate
         run: bash validation/test-satellite-pre-push-validate.sh
 

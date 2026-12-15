@@ -186,8 +186,16 @@ the remedies:
      remote-trigger skill builds the run.
    - The cloud applies the patch and runs `scripts/ci/pre-push-validate.sh`.
    - On `VERDICT: CLEAN`, `record <sha> satellite-gate` pins it to the tree that was built, with
-     the scope and the cargo features. It refuses a sha that is not this checkout's patch, or a
-     scope never sent with it, so a narrower `--cmd` run is never recorded as the gate.
+     the scope and the cargo features. It refuses a sha that is not this checkout's patch, a
+     scope never sent with it, so a narrower `--cmd` run is never recorded as the gate, and a base
+     other than the one `sent` noted beside them: a rebase over main keeps the patch bytes.
+   - A run that follows main (a policy with `follow_main: true`, carnet#2114) builds the patch again
+     on each new main tip until main holds still and reports that tip as `FINAL_BASE`. Rebase onto
+     exactly that commit, then `record <sha> <scope> --base <FINAL_BASE>`: it rebuilds FINAL_BASE
+     plus the patch `sent --patch` kept and records only when the working state is that tree. It
+     takes the full commit id, never a ref; it refuses a patch that moves a submodule, which the
+     run's `git apply` leaves at FINAL_BASE's commit, and a FINAL_BASE that does not descend from the
+     base `sent` noted.
    The gate trusts it only while HEAD's tree, and the working tree, are that tree.
 2. **Green branch CI on a commit with HEAD's tree**, read by `validation/branch-ci-proof.sh check
    gate` against the repo's `scripts/ci/branch-ci-proof.tiers`: one tab-separated
