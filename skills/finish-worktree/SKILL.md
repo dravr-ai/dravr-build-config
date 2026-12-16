@@ -1,18 +1,11 @@
 ---
 name: finish-worktree
-description: Completes feature branch work by rebasing, pushing, monitoring CI, and squash merging to main
+description: Lands a finished branch, from the rebase, gate and push through CI to the squash merge on main, then removes the branch and its worktree. Use when the work on a branch is complete and has to reach main, when its CI is red before the merge, or to clean up branches that sessions left behind.
 user-invocable: true
 ---
 
-# Finish Worktree Skill
+# Finish a worktree
 
-**CLAUDE: When this skill is invoked with `/finish-worktree`, immediately run:**
-```bash
-./.claude/skills/finish-worktree/finish-worktree.sh
-```
-**Then watch CI, and once every lane is green, land the branch with `merge-and-cleanup.sh`.**
-
-## Purpose
 Lands a feature branch the way every dravr repo lands everything: rebase onto `origin/main`,
 the local pre-push gate, a push, CI green, then a squash merge that advances the one shared
 `main` ref, followed by cleanup of the branch and its worktree. No pull request.
@@ -20,11 +13,6 @@ the local pre-push gate, a push, CI green, then a squash merge that advances the
 Shared from `dravr-build-config` (`.build/skills/finish-worktree`), so the same scripts run in
 every repo. Nothing in them names a repository: the GitHub repo comes from `origin`, the gate
 from whether the repo carries one, and the worktree layout from `create-worktree`'s rules.
-
-## Usage
-```bash
-/finish-worktree
-```
 
 ## Workflow Steps
 
@@ -151,20 +139,27 @@ worktree grew it to 300 GB and filled the disk for every session on the machine 
 repo ships a sweep (dravr-platform: `./scripts/setup/cargo-sweep-nightly.sh status`, against
 its fleet cap), check it before a long build.
 
-## Complete Example Session
-```bash
-# In the feature worktree
-./.claude/skills/finish-worktree/finish-worktree.sh
+## Common excuses
 
-# Watch CI (Step 2). If red, fix and push again (Step 3). Once green:
-cd /path/to/main/worktree
-./.claude/skills/finish-worktree/merge-and-cleanup.sh -m "feat(sdk): the bridge speaks MCP 2026-07-28
+| What you are about to say | Why it does not hold |
+|---|---|
+| "The gate passed locally, so I can merge" | CI runs what the local gate leaves out. Wait for its verdict |
+| "That red is not mine" | Show it: the same lane is red on main without your commit. Otherwise it is yours |
+| "The run was cancelled, so nothing failed" | Nothing passed either. Get a run that finished |
+| "I pushed, so I am done" | The push starts the validation. Main's own run is the verdict |
+| "I will clean up later" | A squashed branch never reads as merged, so nobody can tell it is finished |
 
-The client leg moves onto a stateless client; the host side stays on the official SDK."
+## Red flags
 
-# Then watch main (Step 5), and prune the leftovers (Step 6).
-./.claude/skills/finish-worktree/prune-stale-branches.sh --apply . ../dravr-cageux
-```
+- You are about to pass `--no-verify`, or to skip a test to get to green.
+- The branch moved after its last green run: a rebase, or one more commit.
+- You are resolving a conflict in favour of your side without reading the other.
+- You are merging while a lane is still pending.
+
+## Done when
+
+The squash is on `origin/main`, main's lanes for that commit finished green, and the branch and its
+worktree are gone, locally and on the remote.
 
 ## Related Skills
 - `create-worktree` - Creates the worktree this skill lands, in the layout it expects

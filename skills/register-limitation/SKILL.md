@@ -143,3 +143,8 @@ stock of defects that live between diffs — a handler nothing reaches, an overr
 two components each locally correct and jointly wrong. Those come out of periodic adversarial
 cold-reads and get filed here like anything else. A green gate means no new unregistered debt, not
 a clean codebase.
+
+## Done when
+
+The issue is open and carries the `limitation` label, the marker in the code names its number, and
+`.build/vendor/llm-registre/limitation-gates.sh` exits 0.

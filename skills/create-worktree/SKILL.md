@@ -1,32 +1,26 @@
 ---
 name: create-worktree
-description: Creates a git worktree with branch and copies environment files (.envrc, .mcp.json)
+description: Creates a git worktree on a new branch with the build submodule checked out, the hooks armed and the local environment files copied. Use when starting work that should not disturb the main checkout, such as a feature, a multi-commit fix, or anything done while other sessions are running.
 argument-hint: [branch-name]
 user-invocable: true
 ---
 
-# Create Worktree Skill
+# Create a worktree
 
-**CLAUDE: When this skill is invoked with `/create-worktree <branch-name>`, immediately run:**
+A new worktree with its own branch, ready to commit and push: the `.build` submodule is checked out
+(without it the git hooks silently do not run), the untracked environment files are copied, and the
+worktree is stamped as this session's.
+
 ```bash
-./.claude/skills/create-worktree/create-worktree.sh <branch-name>
+./.claude/skills/create-worktree/create-worktree.sh <branch-name> [path]
 ```
-
-## Purpose
-Creates a new git worktree with a feature branch, ready to commit and push: the `.build`
-submodule checked out (without it the git hooks silently do not run), the untracked
-environment files copied, and the worktree stamped as this session's.
 
 Shared from `dravr-build-config` (`.build/skills/create-worktree`), so it behaves the same in
 every dravr repo.
 
-## Usage
-```bash
-/create-worktree feature/my-new-feature
-```
-
 ## What It Does
-1. Creates branch `<branch-name>` from the current HEAD in a new worktree at
+1. Creates branch `<branch-name>` from the current HEAD (fetch and stand on `origin/main` first when
+   the work starts from there) in a new worktree at
    `<parent of the main worktree>/<prefix>-<branch, / as ->`, or inside the repo at
    `<dir>/<branch, / as ->` when it sets `dir` (layout below)
 2. Runs `git submodule update --init --recursive` there, and refuses to finish when
@@ -62,18 +56,7 @@ so a branch named on its command line resolves to the same directory. A prefix m
 plain directory name (`A-Z a-z 0-9 . _ -`), and `dir` a relative path of such names with no
 `.` or `..`; anything else is refused.
 
-## Commands
-
-### Using the script directly:
-```bash
-./.claude/skills/create-worktree/create-worktree.sh <branch-name> [optional-path]
-
-# Examples:
-./.claude/skills/create-worktree/create-worktree.sh feature/new-api
-./.claude/skills/create-worktree/create-worktree.sh fix/bug-123 /tmp/quick-fix
-```
-
-### Manual steps (if script unavailable):
+## By hand, when the script is unavailable
 ```bash
 BRANCH="feature/my-feature"
 WORKTREE="../$(basename "$PWD")-${BRANCH//\//-}"   # or the prefix from .claude/worktree.conf
@@ -84,6 +67,11 @@ git -C "$WORKTREE" submodule update --init --recursive
 [ -f .envrc ] && cp .envrc "$WORKTREE/"
 [ -f .mcp.json ] && cp .mcp.json "$WORKTREE/"
 ```
+
+## Done when
+
+The script printed "Worktree created.", `git -C <worktree> log -1` is the commit you meant to start
+from, and `<worktree>/.build/hooks/commit-msg` exists.
 
 ## Cleanup
 Landing through `finish-worktree` removes the worktree and deletes the branch. By hand:
